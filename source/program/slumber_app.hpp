@@ -49,6 +49,6 @@ namespace sl::app {
     bool IsOpen();
 
     /* A short note at the top of the picture ("<text>  ON / OFF") that fades in and out. Any thread. */
-    void Toast(const char* text, int on);   /* on: 1 ON, 0 OFF, -1 no switch */
+    void Toast(const char* text, int on, int icon = 0);   /* on: 1 ON, 0 OFF, -1 no switch; icon: 1 cliff, 2 water, 3 waterfall */
 
 }

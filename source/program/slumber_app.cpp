@@ -1131,7 +1131,7 @@ namespace sl::app {
     static std::atomic<u64> s_ToastAt{0};
     static std::atomic<u32> s_ToastSeq{0};
     static char s_ToastText[32];
-    static int s_ToastSwitch = 0;
+    static int s_ToastSwitch = 0, s_ToastIcon = 0;
     static int s_ToastReady = 0;              /* 0 not tried, 1 ready, -1 failed */
     static NvnObject s_ToastPool;
     static u32* s_ToastUnder = nullptr;       /* mapped pool: the window's pixels, rows as in the texture */
@@ -1142,7 +1142,8 @@ namespace sl::app {
     static float s_ToastScale = 0; static bool s_ToastBgr = false;
     static int s_ToastW = 0, s_ToastHpx = 0;
 
-    void Toast(const char* text, int on) {
+    void Toast(const char* text, int on, int icon) {
+        s_ToastIcon = icon;
         size_t n = 0;
         for (; text[n] && n + 1 < sizeof(s_ToastText); n++) s_ToastText[n] = text[n];
         s_ToastText[n] = 0;
@@ -1180,12 +1181,33 @@ namespace sl::app {
         s_Scale = scale; s_Bgr = bgr; s_Flip = false; s_F = scale > 1.0f ? &k_Fonts2 : &k_Fonts1;
         int sw = U(60), shh = U(28), pad = U(22);
         if (s_ToastSwitch < 0) sw = 0;
-        int w = pad + TextWidth(s_F->body, s_ToastText) + (sw ? U(16) + sw + U(12) : pad), h = U(ToastH);
+        int iw = s_ToastIcon ? U(34) : 0;
+        int w = pad + iw + TextWidth(s_F->body, s_ToastText) + (sw ? U(16) + sw + U(12) : pad), h = U(ToastH);
         if ((size_t)w * h * 4 > ToastBytes) w = (int)(ToastBytes / 4 / h);
         s_Canvas = s_ToastFg; s_PixW = w; s_PixH = h;
         s_ClipY0 = 0; s_ClipY1 = h; s_ClipX0 = 0; s_ClipX1 = w;
         FillRect(0, 0, w, h, ColBg);
-        DrawText(s_F->body, pad, (h + s_F->body->ascent * 7 / 10) / 2, s_ToastText, ColText);
+        if (s_ToastIcon) {
+            /* small tool icons, drawn like the editor's flat icons */
+            constexpr Rgb Cliff = { 126, 190, 92 }, CliffSide = { 176, 128, 82 }, Water = { 74, 156, 224 }, Foam = { 255, 255, 255 };
+            int x0 = pad - U(4), y0 = (h - U(26)) / 2, S = U(26);
+            if (s_ToastIcon == 1) {   /* two-step cliff */
+                FillRect(x0, y0 + S * 11 / 26, S * 12 / 26, S * 15 / 26, CliffSide);
+                FillRect(x0 + S * 12 / 26, y0 + S * 4 / 26, S * 14 / 26, S * 22 / 26, CliffSide);
+                FillRect(x0, y0 + S * 8 / 26, S * 12 / 26, S * 4 / 26, Cliff);
+                FillRect(x0 + S * 12 / 26, y0, S * 14 / 26, S * 5 / 26, Cliff);
+            } else if (s_ToastIcon == 2) {   /* water drop over a pond */
+                FillRound(x0 + S / 4, y0 + S / 4, S / 2, S / 2, S / 4, Water);
+                for (int k = 0; k < S / 4; k++) FillRect(x0 + S / 2 - k / 2, y0 + k, k + 1, 1, Water);
+                FillRound(x0, y0 + S * 20 / 26, S, S * 6 / 26, S * 3 / 26, Water);
+            } else {   /* waterfall: cliff with water down its face */
+                FillRect(x0, y0, S, S * 5 / 26, Cliff);
+                FillRect(x0, y0 + S * 5 / 26, S, S * 16 / 26, CliffSide);
+                FillRect(x0 + S * 8 / 26, y0 + S * 2 / 26, S * 10 / 26, S * 20 / 26, Water);
+                FillRound(x0 + S * 3 / 26, y0 + S * 19 / 26, S * 20 / 26, S * 7 / 26, S * 3 / 26, Foam);
+            }
+        }
+        DrawText(s_F->body, pad + iw, (h + s_F->body->ascent * 7 / 10) / 2, s_ToastText, ColText);
         int sx = w - U(12) - sw, sy = (h - shh) / 2;
         if (sw) FillRound(sx, sy, sw, shh, shh / 2, s_ToastSwitch ? ColOn : ColOff);
         if (sw) DrawText(s_F->small, sx + sw / 2, sy + (shh + s_F->small->ascent * 7 / 10) / 2, s_ToastSwitch ? "ON" : "OFF",

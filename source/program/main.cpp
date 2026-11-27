@@ -1376,28 +1376,36 @@ namespace sl {
             bool down = (fresh >> 15) & 1;
             static s64 s_TfToggled = 0;
             if (!FeatureOn("editor_terraform")) s_TfMode = false;
-            else if (down && !s_TfMode && RoadMode() && now - s_TfToggled > MsTicks(250)) {
-                s_TfToggled = now;
-                s_PathTool = (s_PathTool + 1) % 4;
-                static const char* const k_Names[4] = { "Path", "Cliff", "Water", "Waterfall" };
-                app::Toast(k_Names[s_PathTool], -1);
-                if (LiveLayout(s_EditLayout))
-                    PlayEditFx(nullptr, "家具をつかむ", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
+            /* + in path mode goes on through the terraform tools before going back to furniture, like the
+               build modes: furniture -> path -> cliffs -> waterscaping -> waterfall -> furniture (sai). */
+            static bool s_HidePlus = false;
+            bool plus = (fresh >> 10) & 1;
+            bool road = RoadMode();
+            if (!road && !plus) s_PathTool = 0;
+            if (plus && road && FeatureOn("editor_terraform")) {
+                static const char* const k_Names[4] = { "Terraforming", "Cliffs", "Waterscaping", "Waterfall" };
+                if (s_PathTool < 3) {
+                    s_PathTool++;
+                    s_HidePlus = true;
+                    app::Toast(k_Names[s_PathTool], 1, s_PathTool);
+                    if (LiveLayout(s_EditLayout))
+                        PlayEditFx(nullptr, "家具をつかむ", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
+                } else {
+                    s_PathTool = 0;
+                    app::Toast(k_Names[0], 0, 0);
+                }
                 Log("path mode tool: %s", k_Names[s_PathTool]);
-                for (int i = 0; i < count && i < 16; i++) *reinterpret_cast<u64*>(s + i * 0x28 + 8) &= ~(1ull << 15);
-                return;
             }
-            else if (down && cursorMode && !s_TfMode && !SpawnBusy() && now - s_TfToggled > MsTicks(400)) {
-                /* the old separate terraform mode (it hid every button, + too) is gone: tools live in path mode */
-                s_TfToggled = now;
-                app::Toast("Press + for path mode, then D-pad down", -1);
+            if (s_HidePlus) {
+                if (now - s_Seen[10] > MsTicks(120)) s_HidePlus = false;
+                else for (int i = 0; i < count && i < 16; i++) *reinterpret_cast<u64*>(s + i * 0x28 + 8) &= ~(1ull << 10);
             }
-            else if (down && s_TfMode && now - s_TfToggled > MsTicks(400)) {
+            if (down && s_TfMode && now - s_TfToggled > MsTicks(400)) {
                 Log("editor terraform: D-pad down (%d reads, sampling %ld, %ld ms after the last switch)", count,
                     (long)*reinterpret_cast<s64*>(s), (long)((now - s_TfToggled) * 1000 / nn::os::GetSystemTickFrequency()));
                 s_TfToggled = now;
                 s_TfMode = !s_TfMode;
-                app::Toast("Terraforming", s_TfMode ? 1 : 0);
+                app::Toast("Terraforming", s_TfMode ? 1 : 0, 0);
                 if (LiveLayout(s_EditLayout))
                     PlayEditFx(nullptr, s_TfMode ? "家具をつかむ" : "家具をはなす", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
                 Log("editor terraform mode %s", s_TfMode ? "on" : "off");
@@ -3717,7 +3725,7 @@ namespace sl {
        cliff / water check instead, so A, hold-and-drag and lay / erase work like paths. Lay / erase is
        decided on the first tile: erase = the tile is water (water tools) or a cliff top with a lower
        side (cliff); editor +3748 = decided, +3744 = 1 lay / 2 erase. */
-    static bool s_RoadWater = false;
+    static bool s_RoadWater = false, s_RoadQuiet = false;
     static bool IsWaterHeight(float h) { int v = (int)(h + 100.5f) - 100; return ((v % 15) + 15) % 15 == 3; }
     void RoadCheck(exl::hook::InlineCtx* ctx) {
         if (!s_PathTool || !EditorMap()) return;
@@ -3739,16 +3747,19 @@ namespace sl {
             *reinterpret_cast<u32*>(ed + 3744) = mode;
         }
         bool down = mode == 2;
-        u32 r = TfPrepare(blk, tx, tz, water, down, 0);
-        s_RoadWater = water && r != 2;
-        if (r != 2 && s_PathTool == 3 && !down) {
-            static const float k_S[4][2] = { { 0, 10 }, { -10, 0 }, { 10, 0 }, { 0, -10 } };
-            for (auto& n : k_S) {
-                float h = GroundAt(tx + n[0], tz + n[1]);
-                if (h < ht - LevelHeight + 4.0f && h > ht - LevelHeight - 4.0f) { EditTerraformQueue(tx + n[0], tz + n[1], true, false); break; }
-            }
-        }
-        ctx->X[0] = r != 2;
+        (void)blk;
+        /* our own job queue does the check + apply (the game's road state machine refused it); the game
+           then takes its "can't" exit, kept quiet by RoadQuiet */
+        if (s_PathTool == 3 && !down) EditWaterfall(tx, tz);
+        else EditTerraformQueue(tx, tz, water, down);
+        s_RoadQuiet = true;
+        ctx->X[0] = 0;
+    }
+    /* 0x13e1308: after 0x21e3c80, bit 0 set = leave quietly (no "can't" sound / message). */
+    void RoadQuietHook(exl::hook::InlineCtx* ctx) {
+        if (!s_RoadQuiet) return;
+        s_RoadQuiet = false;
+        ctx->X[0] = 1;
     }
     /* After the editor's apply (0x13e14f0): water needs the apply twice more. */
     void RoadApplied(exl::hook::InlineCtx* ctx) {
@@ -4436,7 +4447,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.76-road3 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.77-road4 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
@@ -4867,6 +4878,7 @@ static bool PaneNamed(u64 p, const char* want) {
     return p && !(p & 7) && strncmp(reinterpret_cast<const char*>(p + 0xb0), want, 24) == 0;
 }
 HOOK_DEFINE_INLINE(RoadCheckHook) { static void Callback(exl::hook::InlineCtx* ctx) { sl::RoadCheck(ctx); } };
+HOOK_DEFINE_INLINE(RoadQuiet) { static void Callback(exl::hook::InlineCtx* ctx) { sl::RoadQuietHook(ctx); } };
 HOOK_DEFINE_INLINE(RoadAppliedHook) { static void Callback(exl::hook::InlineCtx* ctx) { sl::RoadApplied(ctx); } };
 HOOK_DEFINE_INLINE(ThemeBannerHide) {
     static void Callback(exl::hook::InlineCtx* ctx) {
@@ -5326,6 +5338,7 @@ extern "C" void exl_main(void* x0, void* x1) {
     ThemeBannerHide::InstallAtOffset(0x345d81c);
     RoadCheckHook::InstallAtOffset(0x13e12bc);     /* right after the road check 0x21e3bbc */
     RoadAppliedHook::InstallAtOffset(0x13e14f4);   /* right after the road apply 0x1293458 */
+    RoadQuiet::InstallAtOffset(0x13e1308);         /* after the road "can't" check 0x21e3c80 */
     /* the speed setter right after "fmov s0, #1.0" in each wipe command */
     for (u32 off : { 0x2cb5c88u, 0x2cb5e80u, 0x2cb5f98u, 0x2cb75fcu }) EditorWipeSpeed::InstallAtOffset(off);
 }
