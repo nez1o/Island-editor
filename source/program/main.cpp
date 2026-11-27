@@ -3475,7 +3475,7 @@ namespace sl {
     /* Terraform test (dbg "tf <dx> <dz> <apply>"): run the land-making check 0x21e37a0 for the tile at
        player + (dx, dz) on the game thread, like the cliff tool does (0x2387a58), and with apply the
        "do it" call 0x1293458 (block +0x11c = 3, like 0x23894c4). Results go to the log. */
-    struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; int wait = -1; u8* blk = nullptr; };
+    struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; int wait = -1; u8* blk = nullptr; int kind = 1; float py = -1; };
     static TfTest s_Tf;
     static void TfApply(u8* blk) {
         *reinterpret_cast<u32*>(blk + 284) = 3;
@@ -3497,17 +3497,18 @@ namespace sl {
         memset(req, 0, sizeof(req));
         *reinterpret_cast<uintptr_t*>(req) = *reinterpret_cast<uintptr_t*>(Main(0x4ac2ef8)) + 0x10;
         float* f = reinterpret_cast<float*>(req + 8);
-        f[0] = tx; f[1] = p.y; f[2] = tz;
+        float y = s_Tf.py >= 0 ? s_Tf.py : p.y;
+        f[0] = tx; f[1] = y; f[2] = tz;
         float* q = reinterpret_cast<float*>(req + 0x14);
-        q[0] = p.x; q[1] = p.y; q[2] = p.z;
+        q[0] = p.x; q[1] = y; q[2] = p.z;
         if (s_Tf.dx > 15 || s_Tf.dx < -15 || s_Tf.dz > 15 || s_Tf.dz < -15) { q[0] = tx; q[2] = tz - 10.0f; }   /* far: pretend to stand one tile north of it */
-        *reinterpret_cast<u32*>(req + 0x24) = 1;
+        *reinterpret_cast<u32*>(req + 0x24) = (u32)s_Tf.kind;
         *reinterpret_cast<u32*>(blk + 440) = 0;
         *reinterpret_cast<u64*>(blk + 280) = 0x100000000ull;
         u32 r = reinterpret_cast<u32 (*)(u8*, u8*)>(Main(0x21e37a0))(blk + 0x1c0, req);
         const u32* c = reinterpret_cast<const u32*>(blk + 0x1c0);
-        Log("tf: tile %d %d (player %d %d) -> %u  [+8]=%x [+0x28]=%x [+0x38]=%x [+0x3c]=%x [+0x40]=%x [+0x48]=%x",
-            (int)tx, (int)tz, (int)p.x, (int)p.z, r, c[2], c[10], c[14], c[15], c[16], c[18]);
+        Log("tf: kind %d y %d tile %d %d (player %d %d) -> %u  [+8]=%x [+0x28]=%x [+0x38]=%x [+0x3c]=%x [+0x40]=%x [+0x48]=%x",
+            s_Tf.kind, (int)y, (int)tx, (int)tz, (int)p.x, (int)p.z, r, c[2], c[10], c[14], c[15], c[16], c[18]);
         if (s_Tf.apply == 1 && r != 2) TfApply(blk);
         else if (s_Tf.apply > 1 && r != 2) { s_Tf.blk = blk; s_Tf.wait = s_Tf.apply; }   /* apply N frames later */
     }
@@ -4043,7 +4044,10 @@ namespace sl {
             char* e = nullptr;
             s_Tf.dx = strtof(SkipWs(p), &e); p = e ? e : p;
             s_Tf.dz = strtof(SkipWs(p), &e); p = e ? e : p;
-            s_Tf.apply = (int)strtol(SkipWs(p), nullptr, 10);
+            s_Tf.apply = (int)strtol(SkipWs(p), &e, 10); p = e ? e : p;
+            s_Tf.kind = (int)strtol(SkipWs(p), &e, 10); p = e ? e : p;
+            if (!s_Tf.kind) s_Tf.kind = 1;
+            s_Tf.py = *SkipWs(p) ? strtof(SkipWs(p), nullptr) : -1.0f;
             s_Tf.pending = 1;
             DbgPrint("tf queued: %d %d apply %d (see log)", (int)s_Tf.dx, (int)s_Tf.dz, s_Tf.apply);
             return;
@@ -4159,7 +4163,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.71-etf3 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.71-etf4 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
