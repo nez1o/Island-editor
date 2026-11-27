@@ -1346,7 +1346,8 @@ namespace sl {
     }
 
     /* Controller reads (all of them pass here): D-pad left -> spawn; X fed in 60..110 ms later. */
-    void EditTerraformQueue(float x, float z, bool water, bool down);
+    void EditTerraformQueue(float x, float z, bool water, bool down, int corner = 0);
+    void EditWaterfall(float x, float z);
     void EditorPad(void* states, int count) {
         if (!states || count <= 0 || !EditorMap() || s_EditClosing) return;
         u8* s = reinterpret_cast<u8*>(states);
@@ -1381,12 +1382,15 @@ namespace sl {
             }
             if (s_TfMode) {
                 u64 pressed = fresh;
-                if (LiveLayout(s_EditLayout) && (pressed & 0xf)) {
+                if (LiveLayout(s_EditLayout) && (pressed & 0x3cf)) {
                     const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
                     if (pressed & 1) EditTerraformQueue(c->x, c->z, false, false);        /* A: raise */
                     else if (pressed & 2) EditTerraformQueue(c->x, c->z, false, true);    /* B: lower */
                     else if (pressed & 4) EditTerraformQueue(c->x, c->z, true, false);    /* X: dig water */
                     else if (pressed & 8) EditTerraformQueue(c->x, c->z, true, true);     /* Y: fill water */
+                    else if (pressed & 0x80) EditTerraformQueue(c->x, c->z, false, true, 1); /* R: round off a cliff corner */
+                    else if (pressed & 0x200) EditTerraformQueue(c->x, c->z, true, false, 1); /* ZR: water corner */
+                    else if (pressed & 0x40) EditWaterfall(c->x, c->z);                     /* L: waterfall */
                 }
                 const u64 sticks = 0xff0000ull;   /* stick directions (bits 16-23) stay */
                 for (int i = 0; i < count && i < 16; i++) *reinterpret_cast<u64*>(s + i * 0x28 + 8) &= sticks;
@@ -3550,13 +3554,46 @@ namespace sl {
     /* Island editor terraforming (sai): ZL / ZR on a spot without a bridge / incline = cliff / water at
        the cursor tile. The check runs as if the player stood one tile north of it; the build follows
        20 frames later (straight after the check it did nothing: the real tool waits for its swing). */
-    struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; bool down = false; int wait = -1; int steps = 0; u8* blk = nullptr; Vec3f at{}; };
+    struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; bool down = false; int corner = 0; int wait = -1; int steps = 0; u8* blk = nullptr; Vec3f at{}; };
     static EditTf s_ETf;
     int s_TfFirstWait = 2, s_TfStepWait = 3;   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
-    void EditTerraformQueue(float x, float z, bool water, bool down) {
-        if (s_ETf.pending.load() || s_ETf.wait > 0) return;
-        s_ETf.x = x; s_ETf.z = z; s_ETf.water = water; s_ETf.down = down;
-        s_ETf.pending = 1;
+    /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
+    struct TfJob { float x, z; bool water, down; int corner; };
+    static TfJob s_TfJobs[4];
+    static std::atomic<int> s_TfJobHead{0}, s_TfJobTail{0};
+    void EditTerraformQueue(float x, float z, bool water, bool down, int corner) {
+        /* the same press can arrive through more than one controller read: drop a repeat within 250 ms */
+        static s64 s_LastAt = 0; static TfJob s_Last{};
+        s64 now = NowTick();
+        if (now - s_LastAt < MsTicks(250) && s_Last.x == x && s_Last.z == z && s_Last.water == water && s_Last.down == down &&
+            s_Last.corner == corner) return;
+        s_LastAt = now; s_Last = { x, z, water, down, corner };
+        int t = s_TfJobTail.load();
+        if (t - s_TfJobHead.load() >= 4) return;
+        s_TfJobs[t & 3] = { x, z, water, down, corner };
+        s_TfJobTail.store(t + 1);
+    }
+    static float GroundAt(float x, float z) {
+        using HeightFn = float (*)(float, float*, u32*, u64);
+        float pt[3] = { x, 0.0f, z };
+        return reinterpret_cast<HeightFn>(exl::util::modules::GetTargetOffset(GroundHeight))(0.0f, pt, nullptr, 0);
+    }
+    /* Waterfall (L): the cursor tile is the top of a cliff; water there and on the tile below the edge.
+       The game draws the fall itself where water meets water one level down. */
+    void EditWaterfall(float x, float z) {
+        float tx = (float)((int)(x / 10.0f)) * 10.0f + 5.0f, tz = (float)((int)(z / 10.0f)) * 10.0f + 5.0f;
+        float ht = GroundAt(tx, tz);
+        static const float k_N[4][2] = { { 0, 10 }, { -10, 0 }, { 10, 0 }, { 0, -10 } };   /* south first: falls face the camera */
+        for (int k = 0; k < 4; k++) {
+            float h = GroundAt(tx + k_N[k][0], tz + k_N[k][1]);
+            if (h <= ht - LevelHeight + 1.0f && h >= ht - LevelHeight - 1.0f) {
+                Log("editor terraform: waterfall from %d %d down to %d %d", (int)tx, (int)tz, (int)(tx + k_N[k][0]), (int)(tz + k_N[k][1]));
+                EditTerraformQueue(tx + k_N[k][0], tz + k_N[k][1], true, false);
+                EditTerraformQueue(tx, tz, true, false);
+                return;
+            }
+        }
+        Log("editor terraform: waterfall needs a cliff edge (one level down next to %d %d)", (int)tx, (int)tz);
     }
     static void EditTerraformTick() {
         if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
@@ -3567,7 +3604,11 @@ namespace sl {
             if (s_ETf.water && ++s_ETf.steps < 3) s_ETf.wait = s_TfStepWait;
             else { s_ETf.wait = -1; s_ETf.steps = 0; }
         }
-        if (!s_ETf.pending.exchange(0)) return;
+        if (s_ETf.wait > 0) return;
+        int head = s_TfJobHead.load();
+        if (head == s_TfJobTail.load()) return;
+        { const TfJob& j = s_TfJobs[head & 3]; s_ETf.x = j.x; s_ETf.z = j.z; s_ETf.water = j.water; s_ETf.down = j.down; s_ETf.corner = j.corner; }
+        s_TfJobHead.store(head + 1);
         u8* blk = TfBlock();
         if (!blk) { Log("editor terraform: no land-making block"); return; }
         float tx = (float)((int)(s_ETf.x / 10.0f)) * 10.0f + 5.0f;
@@ -3581,19 +3622,23 @@ namespace sl {
             return reinterpret_cast<HeightFn>(exl::util::modules::GetTargetOffset(GroundHeight))(0.0f, pt, nullptr, 0);
         };
         float ht = ground(tx, tz);
+        /* corners: pretend to stand on a diagonal neighbour (the real tool cuts a corner when used
+           at it from the side diagonally) */
         static const float k_N[4][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 } };
+        static const float k_D[4][2] = { { -10, -10 }, { 10, -10 }, { -10, 10 }, { 10, 10 } };
+        const float (*nb)[2] = s_ETf.corner ? k_D : k_N;
         int pick = -1; float best = 1e9f, py = ht;
         for (int k = 0; k < 4; k++) {
-            float h = ground(tx + k_N[k][0], tz + k_N[k][1]);
+            float h = ground(tx + nb[k][0], tz + nb[k][1]);
             float want = s_ETf.down ? ht - LevelHeight : ht;
             float d = h > want ? h - want : want - h;
             if (s_ETf.down && h >= ht - 1.0f) d += 1000.0f;   /* lowering needs a lower neighbour */
             if (d < best) { best = d; pick = k; py = h; }
         }
-        float px = tx + k_N[pick][0], pz = tz + k_N[pick][1];
+        float px = tx + nb[pick][0], pz = tz + nb[pick][1];
         float y = s_ETf.down ? py : ht;
         u32 r = TfCheck(blk, tx, tz, y, px, pz, s_ETf.water);
-        Log("editor terraform: %s%s at %d %d (tile y %d, from %d %d y %d) -> %u", s_ETf.down ? "lower " : "", s_ETf.water ? "water" : "cliff",
+        Log("editor terraform: %s%s%s at %d %d (tile y %d, from %d %d y %d) -> %u", s_ETf.corner ? "corner " : "", s_ETf.down ? "lower " : "", s_ETf.water ? "water" : "cliff",
             (int)tx, (int)tz, (int)ht, (int)px, (int)pz, (int)py, r);
         if (r == 2) return;
         s_ETf.blk = blk; s_ETf.at = { tx, ht, tz }; s_ETf.wait = s_TfFirstWait; s_ETf.steps = 0;   /* 20, then 8 felt slow (sai) */
@@ -3858,7 +3903,7 @@ namespace sl {
         { "unlock_all", "Unlock everything", "All phone apps, construction permits and HHP unlocks." },
         { "cliff_stack", "Stacked cliffs", "The cliff tool stacks a cliff on a flush edge, instantly, with solid walls." },
         { "terraform_anywhere", "Terraform anywhere", "Cliffs and water anywhere: every terraforming rule and error skipped. Back up your save." },
-        { "editor_terraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (A raise, B lower, X dig water, Y fill water)." },
+        { "editor_terraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (A raise, B lower, X dig water, Y fill water, R cliff corner, ZR water corner, L waterfall)." },
         { "fences_anywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)." },
     };
     static const int k_SpeedSteps[] = { 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60 };
@@ -4278,7 +4323,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.73-etf15 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.74-etf16 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
