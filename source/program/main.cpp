@@ -4040,14 +4040,10 @@ namespace sl {
             }
             return;
         }
-        if (strcmp(cmd, "tf") == 0) {   /* tf <dx> <dz> <apply>: terraform test on the game thread (log) */
-            char* e = nullptr;
-            s_Tf.dx = strtof(SkipWs(p), &e); p = e ? e : p;
-            s_Tf.dz = strtof(SkipWs(p), &e); p = e ? e : p;
-            s_Tf.apply = (int)strtol(SkipWs(p), &e, 10); p = e ? e : p;
-            s_Tf.kind = (int)strtol(SkipWs(p), &e, 10); p = e ? e : p;
-            if (!s_Tf.kind) s_Tf.kind = 1;
-            s_Tf.py = *SkipWs(p) ? strtof(SkipWs(p), nullptr) : -1.0f;
+        if (strcmp(cmd, "tf") == 0) {   /* tf 0 <dx> <dz> <apply> <kind> [y]: terraform test on the game thread (log) */
+            float dx = 0, dz = 0, y = -1; int ap = 0, kd = 1;
+            int n = sscanf(SkipWs(p), "%f %f %d %d %f", &dx, &dz, &ap, &kd, &y);
+            s_Tf.dx = dx; s_Tf.dz = dz; s_Tf.apply = ap; s_Tf.kind = kd ? kd : 1; s_Tf.py = n >= 5 ? y : -1.0f;
             s_Tf.pending = 1;
             DbgPrint("tf queued: %d %d apply %d (see log)", (int)s_Tf.dx, (int)s_Tf.dz, s_Tf.apply);
             return;
@@ -4163,7 +4159,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.71-etf4 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.71-etf5 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
