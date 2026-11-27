@@ -1348,10 +1348,11 @@ namespace sl {
     /* Controller reads (all of them pass here): D-pad left -> spawn; X fed in 60..110 ms later. */
     void EditTerraformQueue(float x, float z, bool water, bool down, int corner = 0);
     void EditWaterfall(float x, float z);
+    bool TerraEraseAt(float x, float z, bool water);
     /* Path mode tools (sai): D-pad down in the editor's path mode switches what A lays / erases:
        0 path (the game's own), 1 cliff, 2 water, 3 waterfall. Editor state +0x3c0 = 0x13 in path mode. */
     int s_PathTool = 0;
-    static bool RoadMode() {
+    [[maybe_unused]] static bool RoadMode() {
         return LiveLayout(s_EditLayout) && *reinterpret_cast<const u32*>(s_EditLayout + 0x3c0) == 0x13;
     }
     void EditorPad(void* states, int count) {
@@ -1376,76 +1377,66 @@ namespace sl {
             bool down = (fresh >> 15) & 1;
             static s64 s_TfToggled = 0;
             if (!FeatureOn("editor_terraform")) s_TfMode = false;
-            /* + in path mode goes on through the terraform tools before going back to furniture, like the
-               build modes: furniture -> path -> cliffs -> waterscaping -> waterfall -> furniture (sai). */
-            static bool s_HidePlus = false;
-            bool plus = (fresh >> 10) & 1;
-            bool road = RoadMode();
-            if (!road && !plus) s_PathTool = 0;
-            if (plus && road && FeatureOn("editor_terraform")) {
-                static const char* const k_Names[4] = { "Terraforming", "Cliffs", "Waterscaping", "Waterfall" };
-                if (s_PathTool < 3) {
-                    s_PathTool++;
-                    s_HidePlus = true;
-                    app::Toast(k_Names[s_PathTool], 1, s_PathTool);
-                    if (LiveLayout(s_EditLayout))
-                        PlayEditFx(nullptr, "家具をつかむ", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
-                } else {
-                    s_PathTool = 0;
-                    app::Toast(k_Names[0], 0, 0);
-                }
-                Log("path mode tool: %s", k_Names[s_PathTool]);
-            }
-            if (s_HidePlus) {
-                if (now - s_Seen[10] > MsTicks(120)) s_HidePlus = false;
-                else for (int i = 0; i < count && i < 16; i++) *reinterpret_cast<u64*>(s + i * 0x28 + 8) &= ~(1ull << 10);
-            }
-            if (down && s_TfMode && now - s_TfToggled > MsTicks(400)) {
-                Log("editor terraform: D-pad down (%d reads, sampling %ld, %ld ms after the last switch)", count,
-                    (long)*reinterpret_cast<s64*>(s), (long)((now - s_TfToggled) * 1000 / nn::os::GetSystemTickFrequency()));
+            /* Terraform mode (sai): D-pad down switches it on / off; while on, the game sees no buttons
+               (sticks only), + picks the tool (cliffs / waterscaping / waterfall) and A builds or removes
+               like laying paths: the first tile decides (on a cliff edge / water = remove, else build), hold
+               A and move to keep going. Each tile is done once per stroke. */
+            static int s_Tool = 1;
+            static const char* const k_Tools[4] = { "Terraforming", "Cliffs", "Waterscaping", "Waterfall" };
+            if (down && (cursorMode || s_TfMode) && !SpawnBusy() && now - s_TfToggled > MsTicks(400)) {
                 s_TfToggled = now;
                 s_TfMode = !s_TfMode;
-                app::Toast("Terraforming", s_TfMode ? 1 : 0, 0);
+                if (s_TfMode) app::Toast(k_Tools[s_Tool], 1, s_Tool);
+                else app::Toast("Terraforming", 0, 0);
                 if (LiveLayout(s_EditLayout))
                     PlayEditFx(nullptr, s_TfMode ? "家具をつかむ" : "家具をはなす", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
                 Log("editor terraform mode %s", s_TfMode ? "on" : "off");
             }
             if (s_TfMode) {
-                u64 pressed = fresh;
-                /* A raise, B lower, X dig water, Y fill water, L waterfall. Holding the button and moving
-                   the cursor keeps going on every tile it passes (like painting paths). */
-                static u64 s_Act = 0;
-                static int s_ActTx = 0, s_ActTz = 0;
-                auto run = [](u64 act, int ix, int iz) {
-                    float x = ix * 10.0f + 5.0f, z = iz * 10.0f + 5.0f;
-                    if (act & 1) EditTerraformQueue(x, z, false, false);
-                    else if (act & 2) EditTerraformQueue(x, z, false, true);
-                    else if (act & 4) EditTerraformQueue(x, z, true, false);
-                    else if (act & 8) EditTerraformQueue(x, z, true, true);
-                    else if (act & 0x40) EditWaterfall(x, z);
-                };
-                if (LiveLayout(s_EditLayout)) {
+                if ((fresh >> 10) & 1) {
+                    s_Tool = s_Tool % 3 + 1;
+                    app::Toast(k_Tools[s_Tool], 1, s_Tool);
+                    if (LiveLayout(s_EditLayout))
+                        PlayEditFx(nullptr, "家具をつかむ", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
+                    Log("editor terraform tool: %s", k_Tools[s_Tool]);
+                }
+                static bool s_Stroke = false, s_Erase = false;
+                static int s_LastTx = 0, s_LastTz = 0, s_DoneN = 0;
+                static u32 s_Done[512];
+                static s64 s_StrokeEnd = 0;
+                static int s_EndTx = -1, s_EndTz = -1;
+                bool aHeld = now - s_Seen[0] < MsTicks(150);
+                if (!aHeld) {
+                    if (s_Stroke) { s_Stroke = false; s_StrokeEnd = now; s_EndTx = s_LastTx; s_EndTz = s_LastTz; }
+                } else if (LiveLayout(s_EditLayout)) {
                     const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
                     int ix = (int)(c->x / 10.0f), iz = (int)(c->z / 10.0f);
-                    if (pressed & 0x4f) {
-                        s_Act = pressed & 0x4f; s_Act &= -s_Act;   /* one action: the lowest button */
-                        s_ActTx = ix; s_ActTz = iz;
-                        run(s_Act, ix, iz);
-                    } else if (s_Act) {
-                        int bit = __builtin_ctzll(s_Act);
-                        if (now - s_Seen[bit] > MsTicks(120)) s_Act = 0;   /* released */
-                        else if (ix != s_ActTx || iz != s_ActTz) {
-                            /* every tile on the way, so a fast cursor leaves no gaps */
-                            int dx = ix - s_ActTx, dz = iz - s_ActTz;
-                            int n = (dx < 0 ? -dx : dx) > (dz < 0 ? -dz : dz) ? (dx < 0 ? -dx : dx) : (dz < 0 ? -dz : dz);
-                            if (n > 12) run(s_Act, ix, iz);   /* a jump, not a drag */
-                            else for (int k = 1; k <= n; k++) {
-                                int tx = s_ActTx + (dx * k + (dx > 0 ? n / 2 : -(n / 2))) / n;
-                                int tz = s_ActTz + (dz * k + (dz > 0 ? n / 2 : -(n / 2))) / n;
-                                run(s_Act, tx, tz);
-                            }
-                            s_ActTx = ix; s_ActTz = iz;
+                    auto act = [&](int tx, int tz) {
+                        u32 key = (u32)(tx & 0xffff) << 16 | (u32)(tz & 0xffff);
+                        for (int k = 0; k < s_DoneN; k++) if (s_Done[k] == key) return;
+                        if (s_DoneN < 512) s_Done[s_DoneN++] = key;
+                        float x = tx * 10.0f + 5.0f, z = tz * 10.0f + 5.0f;
+                        if (s_Tool == 3 && !s_Erase) EditWaterfall(x, z);
+                        else EditTerraformQueue(x, z, s_Tool >= 2, s_Erase);
+                    };
+                    if (!s_Stroke) {
+                        /* a late controller read of the same press must not start a second stroke */
+                        if (ix == s_EndTx && iz == s_EndTz && now - s_StrokeEnd < MsTicks(600)) { /* skip */ }
+                        else {
+                            s_Stroke = true; s_DoneN = 0;
+                            s_Erase = TerraEraseAt(ix * 10.0f + 5.0f, iz * 10.0f + 5.0f, s_Tool >= 2);
+                            s_LastTx = ix; s_LastTz = iz;
+                            Log("editor terraform: %s %s", s_Erase ? "remove" : "build", k_Tools[s_Tool]);
+                            act(ix, iz);
                         }
+                    } else if (ix != s_LastTx || iz != s_LastTz) {
+                        /* every tile on the way, so a fast cursor leaves no gaps */
+                        int dx = ix - s_LastTx, dz = iz - s_LastTz;
+                        int n = (dx < 0 ? -dx : dx) > (dz < 0 ? -dz : dz) ? (dx < 0 ? -dx : dx) : (dz < 0 ? -dz : dz);
+                        if (n > 12) act(ix, iz);
+                        else for (int k = 1; k <= n; k++)
+                            act(s_LastTx + (dx * k + (dx > 0 ? n / 2 : -(n / 2))) / n, s_LastTz + (dz * k + (dz > 0 ? n / 2 : -(n / 2))) / n);
+                        s_LastTx = ix; s_LastTz = iz;
                     }
                 }
                 const u64 sticks = 0xff0000ull;   /* stick directions (bits 16-23) stay */
@@ -3727,6 +3718,16 @@ namespace sl {
        side (cliff); editor +3748 = decided, +3744 = 1 lay / 2 erase. */
     static bool s_RoadWater = false, s_RoadQuiet = false;
     static bool IsWaterHeight(float h) { int v = (int)(h + 100.5f) - 100; return ((v % 15) + 15) % 15 == 3; }
+    /* Lay or remove, decided on the first tile of a stroke: water tools remove on water, the cliff tool
+       on a raised tile with a lower side. */
+    bool TerraEraseAt(float tx, float tz, bool water) {
+        float ht = GroundAt(tx, tz);
+        if (water) return IsWaterHeight(ht);
+        if (IsWaterHeight(ht) || ht < LevelHeight - 1.0f) return false;
+        static const float k_N[4][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 } };
+        for (auto& n : k_N) if (GroundAt(tx + n[0], tz + n[1]) < ht - LevelHeight + 4.0f) return true;
+        return false;
+    }
     void RoadCheck(exl::hook::InlineCtx* ctx) {
         if (!s_PathTool || !EditorMap()) return;
         u8* ed = reinterpret_cast<u8*>(ctx->X[19]);
@@ -4028,7 +4029,7 @@ namespace sl {
         { "unlock_all", "Unlock everything", "All phone apps, construction permits and HHP unlocks." },
         { "cliff_stack", "Stacked cliffs", "The cliff tool stacks a cliff on a flush edge, instantly, with solid walls." },
         { "terraform_anywhere", "Terraform anywhere", "Cliffs and water anywhere: every terraforming rule and error skipped. Back up your save." },
-        { "editor_terraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (A raise, B lower, X dig water, Y fill water, L waterfall)." },
+        { "editor_terraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (+ picks cliffs / waterscaping / waterfall, A builds or removes, hold to drag)." },
         { "fences_anywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)." },
     };
     static const int k_SpeedSteps[] = { 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60 };
@@ -4448,7 +4449,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.77-road5 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.78-etf21 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
@@ -5339,9 +5340,6 @@ extern "C" void exl_main(void* x0, void* x1) {
     RiverDigExit::InstallAtOffset(0x2295320);
     RiverBuryExit::InstallAtOffset(0x22954c4);
     ThemeBannerHide::InstallAtOffset(0x345d81c);
-    RoadCheckHook::InstallAtOffset(0x13e12bc);     /* right after the road check 0x21e3bbc */
-    RoadAppliedHook::InstallAtOffset(0x13e14f4);   /* right after the road apply 0x1293458 */
-    RoadQuiet::InstallAtOffset(0x21e3c80);         /* the road "can't" step */
     /* the speed setter right after "fmov s0, #1.0" in each wipe command */
     for (u32 off : { 0x2cb5c88u, 0x2cb5e80u, 0x2cb5f98u, 0x2cb75fcu }) EditorWipeSpeed::InstallAtOffset(off);
 }
