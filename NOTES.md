@@ -349,3 +349,9 @@ Trampolines on the cliff/river tool state exec/exit handlers (`0x229dcd8`, `0x22
   (0x11ffd88 callers), building ground marker (tile attribute byte +13 bit 4 at 0x11f554c, river +13 bit 2 at
   0x11f4104), waterfall in front (+12 bit 1 at 0x11f5a34), break checks 0x11f8da0 / 0x11f8fd0 / 0x11f91c0, 0x878710.
   "You can't build a cliff here because there's a building nearby!" = error 2 (CliffCreateExistStructure).
+- **Terraform apply chain (2026-11-27, Switch GDB stub, watchpoint on a raised cliff's tile in the save image,
+  offset 0x31c414)**: player state code 0x23894d0 / 0x2389d24 calls `0x1293458(x0 = player land-making block +0x1c0)`
+  (block = [[main GOT 0x4ab4000+0xf78]]+0x20 + player*0x740, [+0x11c] = 3 / 4) -> 0x1296830 -> 0x21e7b1c ->
+  0x21e6a44 -> 0x11ee530 -> 0x120aec8 -> 0x120b5cc -> tile write 0x120a628. The check before it is 0x21e37a0
+  (called from 0x2387a58). A stat counter (save +0x979104) is bumped via 0x2208be0. Next: drive 0x21e37a0 +
+  0x1293458 from the island editor cursor.
