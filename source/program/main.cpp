@@ -3612,7 +3612,7 @@ namespace sl {
     static EditTf s_ETf;
     float s_TfPuff = 0.7f;   /* puff size, live-tunable */
     void PlayEditFxScaled(const char* effect, const char* sound, const Vec3f& at, float scale);
-    int s_TfFirstWait = 2, s_TfStepWait = 3;   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
+    int s_TfFirstWait = 2, s_TfStepWait = 1;   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
     struct TfJob { float x, z; bool water, down; int corner; };
     static TfJob s_TfJobs[32];
@@ -3655,7 +3655,14 @@ namespace sl {
     static void EditTerraformTick() {
         if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
             TfApply(s_ETf.blk);
-            if (s_ETf.steps == 0) PlayEditFxScaled("道造成煙：四角", nullptr, s_ETf.at, s_TfPuff);   /* a tiny cloud (sai) */
+            if (s_ETf.steps == 0) {
+                /* a tiny cloud and a soft sound of its own per tool (the editor cursor's own sounds: a
+                   cliff thuds like a laid stone, removing fades like the path tool's vanish, water gets
+                   the softer rounded puff / the "put back" sound) */
+                const char* snd = s_ETf.water ? (s_ETf.down ? "道造成煙：戻す" : "道造成煙：角丸")
+                                              : (s_ETf.down ? "道造成消失煙" : "道造成煙：四角");
+                PlayEditFxScaled("道造成煙：四角", snd, s_ETf.at, s_TfPuff);
+            }
             /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
                one call left a dug tile without water */
             if (s_ETf.water && ++s_ETf.steps < 3) s_ETf.wait = s_TfStepWait;
@@ -4458,7 +4465,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.78-etf23 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.79-etf24 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
