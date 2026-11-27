@@ -3500,6 +3500,7 @@ namespace sl {
         f[0] = tx; f[1] = p.y; f[2] = tz;
         float* q = reinterpret_cast<float*>(req + 0x14);
         q[0] = p.x; q[1] = p.y; q[2] = p.z;
+        if (s_Tf.dx > 15 || s_Tf.dx < -15 || s_Tf.dz > 15 || s_Tf.dz < -15) { q[0] = tx; q[2] = tz - 10.0f; }   /* far: pretend to stand one tile north of it */
         *reinterpret_cast<u32*>(req + 0x24) = 1;
         *reinterpret_cast<u32*>(blk + 440) = 0;
         *reinterpret_cast<u64*>(blk + 280) = 0x100000000ull;
@@ -4158,7 +4159,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.71-etf2 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.71-etf3 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
