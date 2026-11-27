@@ -3502,10 +3502,11 @@ namespace sl {
         float* q = reinterpret_cast<float*>(req + 0x14);
         q[0] = p.x; q[1] = y; q[2] = p.z;
         if (s_Tf.dx > 15 || s_Tf.dx < -15 || s_Tf.dz > 15 || s_Tf.dz < -15) { q[0] = tx; q[2] = tz - 10.0f; }   /* far: pretend to stand one tile north of it */
-        *reinterpret_cast<u32*>(req + 0x24) = (u32)s_Tf.kind;
+        bool water = s_Tf.kind >= 10;   /* kind 10+: the water tool's check 0x21e2e54 (0x23928a0), +0x24 = kind - 10 */
+        *reinterpret_cast<u32*>(req + 0x24) = (u32)(water ? s_Tf.kind - 10 : s_Tf.kind);
         *reinterpret_cast<u32*>(blk + 440) = 0;
         *reinterpret_cast<u64*>(blk + 280) = 0x100000000ull;
-        u32 r = reinterpret_cast<u32 (*)(u8*, u8*)>(Main(0x21e37a0))(blk + 0x1c0, req);
+        u32 r = reinterpret_cast<u32 (*)(u8*, u8*)>(Main(water ? 0x21e2e54 : 0x21e37a0))(blk + 0x1c0, req);
         const u32* c = reinterpret_cast<const u32*>(blk + 0x1c0);
         Log("tf: kind %d y %d tile %d %d (player %d %d) -> %u  [+8]=%x [+0x28]=%x [+0x38]=%x [+0x3c]=%x [+0x40]=%x [+0x48]=%x",
             s_Tf.kind, (int)y, (int)tx, (int)tz, (int)p.x, (int)p.z, r, c[2], c[10], c[14], c[15], c[16], c[18]);
@@ -4159,7 +4160,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.71-etf5 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.71-etf6 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
