@@ -1367,9 +1367,14 @@ namespace sl {
             for (int bit = 0; bit < 16; bit++)
                 if ((newest >> bit) & 1) { if (now - s_Seen[bit] > MsTicks(120)) fresh |= 1ull << bit; s_Seen[bit] = now; }
             bool down = (fresh >> 15) & 1;
+            static s64 s_TfToggled = 0;
             if (!FeatureOn("editor_terraform")) s_TfMode = false;
-            else if (down && (cursorMode || s_TfMode) && !SpawnBusy()) {
+            else if (down && (cursorMode || s_TfMode) && !SpawnBusy() && now - s_TfToggled > MsTicks(400)) {
+                Log("editor terraform: D-pad down (%d reads, sampling %ld, %ld ms after the last switch)", count,
+                    (long)*reinterpret_cast<s64*>(s), (long)((now - s_TfToggled) * 1000 / nn::os::GetSystemTickFrequency()));
+                s_TfToggled = now;
                 s_TfMode = !s_TfMode;
+                app::Toast("Terraforming", s_TfMode);
                 if (LiveLayout(s_EditLayout))
                     PlayEditFx(nullptr, s_TfMode ? "家具をつかむ" : "家具をはなす", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
                 Log("editor terraform mode %s", s_TfMode ? "on" : "off");
@@ -4273,7 +4278,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.73-etf14 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.73-etf15 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
