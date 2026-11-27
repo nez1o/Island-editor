@@ -1386,7 +1386,7 @@ namespace sl {
             if (down && (cursorMode || s_TfMode) && !SpawnBusy() && now - s_TfToggled > MsTicks(400)) {
                 s_TfToggled = now;
                 s_TfMode = !s_TfMode;
-                if (s_TfMode) app::Toast(k_Tools[s_Tool], 1, s_Tool);
+                if (s_TfMode) app::Toast(k_Tools[s_Tool], -1, s_Tool);
                 else app::Toast("Terraforming", 0, 0);
                 if (LiveLayout(s_EditLayout))
                     PlayEditFx(nullptr, s_TfMode ? "家具をつかむ" : "家具をはなす", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
@@ -1395,7 +1395,7 @@ namespace sl {
             if (s_TfMode) {
                 if ((fresh >> 10) & 1) {
                     s_Tool = s_Tool % 3 + 1;
-                    app::Toast(k_Tools[s_Tool], 1, s_Tool);
+                    app::Toast(k_Tools[s_Tool], -1, s_Tool);
                     if (LiveLayout(s_EditLayout))
                         PlayEditFx(nullptr, "家具をつかむ", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
                     Log("editor terraform tool: %s", k_Tools[s_Tool]);
@@ -3432,18 +3432,21 @@ namespace sl {
     /* Played from BridgeTick (the game's frame): turn / remove run in the controller hook, and sounds
        started there never played (Switch: silent turns), while the same sounds sent through dbg
        (played in BridgeTick) did. */
-    struct FxReq { const char* effect; const char* sound; Vec3f at; };
+    struct FxReq { const char* effect; const char* sound; Vec3f at; float scale; };
     static FxReq s_FxQueue[8];
     static int s_FxCount = 0;
     static void PlayEditFx(const char* effect, const char* sound, const Vec3f& at) {
-        if (s_FxCount < 8) s_FxQueue[s_FxCount++] = { effect, sound, at };
+        if (s_FxCount < 8) s_FxQueue[s_FxCount++] = { effect, sound, at, 2.5f };
+    }
+    void PlayEditFxScaled(const char* effect, const char* sound, const Vec3f& at, float scale) {
+        if (s_FxCount < 8) s_FxQueue[s_FxCount++] = { effect, sound, at, scale };
     }
     static void RunEditFx() {
         for (int i = 0; i < s_FxCount; i++) {
             const FxReq& r = s_FxQueue[i];
             /* 8 up: at the structure's middle the smoke looked like it came from underneath it */
             Vec3f up = { r.at.x, r.at.y + 8.0f, r.at.z };
-            if (r.effect) { if (u8* e = XObjOfCtx(s_EditECtx)) XLinkEmit(e, r.effect, &up, 2.5f); }
+            if (r.effect) { if (u8* e = XObjOfCtx(s_EditECtx)) XLinkEmit(e, r.effect, &up, r.scale); }
             if (r.sound) {
                 u8* so = XObjOfCtx(s_EditSCtx);
                 if (so) XLinkEmit(so, r.sound);
@@ -3603,7 +3606,9 @@ namespace sl {
        20 frames later (straight after the check it did nothing: the real tool waits for its swing). */
     struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; bool down = false; int corner = 0; int wait = -1; int steps = 0; u8* blk = nullptr; Vec3f at{}; };
     static EditTf s_ETf;
-    int s_TfFirstWait = 1, s_TfStepWait = 1;   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
+    float s_TfPuff = 0.7f;   /* puff size, live-tunable */
+    void PlayEditFxScaled(const char* effect, const char* sound, const Vec3f& at, float scale);
+    int s_TfFirstWait = 2, s_TfStepWait = 3;   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
     struct TfJob { float x, z; bool water, down; int corner; };
     static TfJob s_TfJobs[32];
@@ -3646,7 +3651,7 @@ namespace sl {
     static void EditTerraformTick() {
         if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
             TfApply(s_ETf.blk);
-            /* no extra puff: the land change makes its own dust (sai: less fog) */
+            if (s_ETf.steps == 0) PlayEditFxScaled("道造成煙：四角", nullptr, s_ETf.at, s_TfPuff);   /* a tiny cloud (sai) */
             /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
                one call left a dug tile without water */
             if (s_ETf.water && ++s_ETf.steps < 3) s_ETf.wait = s_TfStepWait;
@@ -4449,7 +4454,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.78-etf21 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.78-etf22 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
