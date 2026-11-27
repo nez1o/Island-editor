@@ -3516,7 +3516,7 @@ namespace sl {
     /* Island editor terraforming (sai): ZL / ZR on a spot without a bridge / incline = cliff / water at
        the cursor tile. The check runs as if the player stood one tile north of it; the build follows
        20 frames later (straight after the check it did nothing: the real tool waits for its swing). */
-    struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; int wait = -1; u8* blk = nullptr; Vec3f at{}; };
+    struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; int wait = -1; int steps = 0; u8* blk = nullptr; Vec3f at{}; };
     static EditTf s_ETf;
     void EditTerraformQueue(float x, float z, bool water) {
         if (s_ETf.pending.load() || s_ETf.wait > 0) return;
@@ -3526,8 +3526,11 @@ namespace sl {
     static void EditTerraformTick() {
         if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
             TfApply(s_ETf.blk);
-            PlayEditFx("道造成煙：四角", "道造成煙：四角", s_ETf.at);
-            s_ETf.wait = -1;
+            if (s_ETf.steps == 0) PlayEditFx("道造成煙：四角", "道造成煙：四角", s_ETf.at);
+            /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
+               one call left a dug tile without water */
+            if (s_ETf.water && ++s_ETf.steps < 3) s_ETf.wait = 12;
+            else { s_ETf.wait = -1; s_ETf.steps = 0; }
         }
         if (!s_ETf.pending.exchange(0)) return;
         u8* blk = TfBlock();
@@ -3540,7 +3543,7 @@ namespace sl {
         u32 r = TfCheck(blk, tx, tz, y, tx, tz - 10.0f, s_ETf.water);
         Log("editor terraform: %s at %d %d (y %d) -> %u", s_ETf.water ? "water" : "cliff", (int)tx, (int)tz, (int)y, r);
         if (r == 2) return;
-        s_ETf.blk = blk; s_ETf.at = { tx, y, tz }; s_ETf.wait = 20;
+        s_ETf.blk = blk; s_ETf.at = { tx, y, tz }; s_ETf.wait = 8; s_ETf.steps = 0;   /* 20 felt slow (sai) */
     }
 
     void EditTerraformTickExt() { EditTerraformTick(); }
@@ -4222,7 +4225,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.72-etf7 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.72-etf8 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
