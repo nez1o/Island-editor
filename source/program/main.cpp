@@ -3638,7 +3638,18 @@ namespace sl {
         u32 r = TfCheck(blk, tx, tz, y, px, pz, s_ETf.water);
         Log("editor terraform: %s%s%s at %d %d (tile y %d, from %d %d y %d) -> %u", s_ETf.corner ? "corner " : "", s_ETf.down ? "lower " : "", s_ETf.water ? "water" : "cliff",
             (int)tx, (int)tz, (int)ht, (int)px, (int)pz, (int)py, r);
-        if (r == 2) return;
+        if (r == 2) {
+            /* refused from there (e.g. a land tile with water all round: no neighbour to stand on):
+               try the other sides, then standing on the tile itself */
+            static const float k_Try[8][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 }, { 0, -3 }, { 0, 3 }, { -3, 0 }, { 3, 0 } };
+            for (int k = 0; k < 8 && r == 2; k++) {
+                px = tx + k_Try[k][0]; pz = tz + k_Try[k][1];
+                if (k < 4 && px == tx + nb[pick][0] && pz == tz + nb[pick][1]) continue;
+                r = TfCheck(blk, tx, tz, y, px, pz, s_ETf.water);
+                if (r != 2) Log("editor terraform: ok standing at %d %d", (int)px, (int)pz);
+            }
+            if (r == 2) return;
+        }
         s_ETf.blk = blk; s_ETf.at = { tx, ht, tz }; s_ETf.wait = s_TfFirstWait; s_ETf.steps = 0;   /* 20, then 8 felt slow (sai) */
     }
 
@@ -4321,7 +4332,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.74-etf17 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.74-etf18 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
