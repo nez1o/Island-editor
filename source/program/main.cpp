@@ -3472,7 +3472,43 @@ namespace sl {
     }
 
     /* Player button handler, every frame before it runs. */
+    /* Terraform test (dbg "tf <dx> <dz> <apply>"): run the land-making check 0x21e37a0 for the tile at
+       player + (dx, dz) on the game thread, like the cliff tool does (0x2387a58), and with apply the
+       "do it" call 0x1293458 (block +0x11c = 3, like 0x23894c4). Results go to the log. */
+    struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; };
+    static TfTest s_Tf;
+    static void TfRun(u8* player) {
+        if (!s_Tf.pending.exchange(0) || !player) return;
+        uintptr_t g = *reinterpret_cast<uintptr_t*>(Main(0x4ab4f78));
+        u8* blk = g ? *reinterpret_cast<u8**>(g) : nullptr;
+        if (!blk) { Log("tf: no land-making block"); return; }
+        blk += 0x20;   /* player 0 */
+        const Vec3f p = *reinterpret_cast<const Vec3f*>(player + PlayerPos);
+        float tx = (float)((int)((p.x + s_Tf.dx) / 10.0f)) * 10.0f + 5.0f;
+        float tz = (float)((int)((p.z + s_Tf.dz) / 10.0f)) * 10.0f + 5.0f;
+        alignas(16) static u8 req[0x40];
+        memset(req, 0, sizeof(req));
+        *reinterpret_cast<uintptr_t*>(req) = *reinterpret_cast<uintptr_t*>(Main(0x4ac2ef8)) + 0x10;
+        float* f = reinterpret_cast<float*>(req + 8);
+        f[0] = tx; f[1] = p.y; f[2] = tz;
+        float* q = reinterpret_cast<float*>(req + 0x14);
+        q[0] = p.x; q[1] = p.y; q[2] = p.z;
+        *reinterpret_cast<u32*>(req + 0x24) = 1;
+        *reinterpret_cast<u32*>(blk + 440) = 0;
+        *reinterpret_cast<u64*>(blk + 280) = 0x100000000ull;
+        u32 r = reinterpret_cast<u32 (*)(u8*, u8*)>(Main(0x21e37a0))(blk + 0x1c0, req);
+        const u32* c = reinterpret_cast<const u32*>(blk + 0x1c0);
+        Log("tf: tile %d %d (player %d %d) -> %u  [+8]=%x [+0x28]=%x [+0x38]=%x [+0x3c]=%x [+0x40]=%x [+0x48]=%x",
+            (int)tx, (int)tz, (int)p.x, (int)p.z, r, c[2], c[10], c[14], c[15], c[16], c[18]);
+        if (s_Tf.apply && r != 2) {
+            *reinterpret_cast<u32*>(blk + 284) = 3;
+            reinterpret_cast<void (*)(u8*)>(Main(0x1293458))(blk + 0x1c0);
+            Log("tf: applied");
+        }
+    }
+
     void EditorTick(u8* player) {
+        TfRun(player);
         if (!player) return;
         s_LocalPlayer = player;
         if (!s_EditorPending) return;
@@ -3998,6 +4034,15 @@ namespace sl {
             }
             return;
         }
+        if (strcmp(cmd, "tf") == 0) {   /* tf <dx> <dz> <apply>: terraform test on the game thread (log) */
+            char* e = nullptr;
+            s_Tf.dx = strtof(SkipWs(p), &e); p = e ? e : p;
+            s_Tf.dz = strtof(SkipWs(p), &e); p = e ? e : p;
+            s_Tf.apply = (int)strtol(SkipWs(p), nullptr, 10);
+            s_Tf.pending = 1;
+            DbgPrint("tf queued: %d %d apply %d (see log)", (int)s_Tf.dx, (int)s_Tf.dz, s_Tf.apply);
+            return;
+        }
         if (strcmp(cmd, "patch") == 0) {   /* patch <main offset> <hex32>: write an instruction word (live code patching) */
             uintptr_t off = a - exl::util::modules::GetTargetStart();
             u32 w = (u32)strtoul(SkipWs(p), nullptr, 16);
@@ -4109,7 +4154,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.70-terra1 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.71-etf1 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
