@@ -1349,6 +1349,7 @@ namespace sl {
     void EditTerraformQueue(float x, float z, bool water, bool down, int corner = 0);
     void EditWaterfall(float x, float z);
     bool TerraEraseAt(float x, float z, bool water);
+    void EditWaterfallRemove(float x, float z);
     /* Path mode tools (sai): D-pad down in the editor's path mode switches what A lays / erases:
        0 path (the game's own), 1 cliff, 2 water, 3 waterfall. Editor state +0x3c0 = 0x13 in path mode. */
     int s_PathTool = 0;
@@ -1416,7 +1417,7 @@ namespace sl {
                         for (int k = 0; k < s_DoneN; k++) if (s_Done[k] == key) return;
                         if (s_DoneN < 512) s_Done[s_DoneN++] = key;
                         float x = tx * 10.0f + 5.0f, z = tz * 10.0f + 5.0f;
-                        if (s_Tool == 3 && !s_Erase) EditWaterfall(x, z);
+                        if (s_Tool == 3) { if (s_Erase) EditWaterfallRemove(x, z); else EditWaterfall(x, z); }
                         else EditTerraformQueue(x, z, s_Tool >= 2, s_Erase);
                     };
                     if (!s_Stroke) {
@@ -3652,6 +3653,25 @@ namespace sl {
         Log("editor terraform: waterfall needs a cliff edge (one level down next to %d %d)", (int)tx, (int)tz);
     }
     static u32 TfPrepare(u8* blk, float tx, float tz, bool water, bool down, int corner);
+    /* Removing a waterfall (sai): fill the water at the cursor and the water one level down (or up)
+       next to it, so both halves of the fall go. */
+    void EditWaterfallRemove(float x, float z) {
+        float tx = (float)((int)(x / 10.0f)) * 10.0f + 5.0f, tz = (float)((int)(z / 10.0f)) * 10.0f + 5.0f;
+        float ht = GroundAt(tx, tz);
+        EditTerraformQueue(tx, tz, true, true);
+        static const float k_N[4][2] = { { 0, 10 }, { -10, 0 }, { 10, 0 }, { 0, -10 } };
+        for (auto& n : k_N) {
+            float h = GroundAt(tx + n[0], tz + n[1]);
+            float d = h - ht;
+            if ((d > -LevelHeight - 2.0f && d < -LevelHeight + 2.0f) || (d > LevelHeight - 2.0f && d < LevelHeight + 2.0f)) {
+                int v = (int)(h + 100.5f) - 100;
+                if (((v % 15) + 15) % 15 != 3) continue;   /* only water */
+                Log("editor terraform: waterfall removed at %d %d and %d %d", (int)tx, (int)tz, (int)(tx + n[0]), (int)(tz + n[1]));
+                EditTerraformQueue(tx + n[0], tz + n[1], true, true);
+                return;
+            }
+        }
+    }
     static void EditTerraformTick() {
         if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
             TfApply(s_ETf.blk);
@@ -4465,7 +4485,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.79-etf24 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.79-etf25 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
