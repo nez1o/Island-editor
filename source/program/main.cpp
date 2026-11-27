@@ -1382,14 +1382,12 @@ namespace sl {
             }
             if (s_TfMode) {
                 u64 pressed = fresh;
-                if (LiveLayout(s_EditLayout) && (pressed & 0x3cf)) {
+                if (LiveLayout(s_EditLayout) && (pressed & 0x4f)) {
                     const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
                     if (pressed & 1) EditTerraformQueue(c->x, c->z, false, false);        /* A: raise */
                     else if (pressed & 2) EditTerraformQueue(c->x, c->z, false, true);    /* B: lower */
                     else if (pressed & 4) EditTerraformQueue(c->x, c->z, true, false);    /* X: dig water */
                     else if (pressed & 8) EditTerraformQueue(c->x, c->z, true, true);     /* Y: fill water */
-                    else if (pressed & 0x80) EditTerraformQueue(c->x, c->z, false, true, 1); /* R: round off a cliff corner */
-                    else if (pressed & 0x200) EditTerraformQueue(c->x, c->z, true, false, 1); /* ZR: water corner */
                     else if (pressed & 0x40) EditWaterfall(c->x, c->z);                     /* L: waterfall */
                 }
                 const u64 sticks = 0xff0000ull;   /* stick directions (bits 16-23) stay */
@@ -3903,7 +3901,7 @@ namespace sl {
         { "unlock_all", "Unlock everything", "All phone apps, construction permits and HHP unlocks." },
         { "cliff_stack", "Stacked cliffs", "The cliff tool stacks a cliff on a flush edge, instantly, with solid walls." },
         { "terraform_anywhere", "Terraform anywhere", "Cliffs and water anywhere: every terraforming rule and error skipped. Back up your save." },
-        { "editor_terraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (A raise, B lower, X dig water, Y fill water, R cliff corner, ZR water corner, L waterfall)." },
+        { "editor_terraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (A raise, B lower, X dig water, Y fill water, L waterfall)." },
         { "fences_anywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)." },
     };
     static const int k_SpeedSteps[] = { 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60 };
@@ -4323,7 +4321,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.74-etf16 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.74-etf17 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
