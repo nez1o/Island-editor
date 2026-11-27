@@ -3647,7 +3647,7 @@ namespace sl {
     static void EditTerraformTick() {
         if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
             TfApply(s_ETf.blk);
-            if (s_ETf.steps == 0) PlayEditFx("道造成煙：四角", "道造成煙：四角", s_ETf.at);
+            /* no extra puff: the land change makes its own dust (sai: less fog) */
             /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
                one call left a dug tile without water */
             if (s_ETf.water && ++s_ETf.steps < 3) s_ETf.wait = s_TfStepWait;
@@ -4436,7 +4436,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.76-road2 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.76-road3 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
