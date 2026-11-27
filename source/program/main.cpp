@@ -1358,20 +1358,24 @@ namespace sl {
            no buttons at all (only the sticks, so the cursor and camera still move) and A raises a cliff,
            B lowers one, X digs water, Y fills it. */
         {
-            static bool s_TfMode = false, s_DownWas = false;
-            static u64 s_TfWas = 0;
-            bool down = (newest >> 15) & 1;
+            /* Several controller reads a frame pass here (some without the press), so a press is new
+               only when that button was not seen for 120 ms. */
+            static bool s_TfMode = false;
+            static s64 s_Seen[16] = {};
+            s64 now = NowTick();
+            u64 fresh = 0;
+            for (int bit = 0; bit < 16; bit++)
+                if ((newest >> bit) & 1) { if (now - s_Seen[bit] > MsTicks(120)) fresh |= 1ull << bit; s_Seen[bit] = now; }
+            bool down = (fresh >> 15) & 1;
             if (!FeatureOn("editor_terraform")) s_TfMode = false;
-            else if (down && !s_DownWas && (cursorMode || s_TfMode) && !SpawnBusy()) {
+            else if (down && (cursorMode || s_TfMode) && !SpawnBusy()) {
                 s_TfMode = !s_TfMode;
                 if (LiveLayout(s_EditLayout))
                     PlayEditFx(nullptr, s_TfMode ? "家具をつかむ" : "家具をはなす", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
                 Log("editor terraform mode %s", s_TfMode ? "on" : "off");
             }
-            s_DownWas = down;
             if (s_TfMode) {
-                u64 pressed = newest & ~s_TfWas;
-                s_TfWas = newest;
+                u64 pressed = fresh;
                 if (LiveLayout(s_EditLayout) && (pressed & 0xf)) {
                     const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
                     if (pressed & 1) EditTerraformQueue(c->x, c->z, false, false);        /* A: raise */
@@ -1383,7 +1387,6 @@ namespace sl {
                 for (int i = 0; i < count && i < 16; i++) *reinterpret_cast<u64*>(s + i * 0x28 + 8) &= sticks;
                 return;
             }
-            s_TfWas = newest;
         }
         if (cursorMode && s_SpawnMode) { s_SpawnMode = false; s_SpawnBody = nullptr; Log("spawn menu: closed"); }
         if (left && !s_LeftWas && cursorMode && !SpawnWithin(0, 400)) {
@@ -4270,7 +4273,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.73-etf13 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.73-etf14 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
