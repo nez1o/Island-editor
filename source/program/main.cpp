@@ -3612,6 +3612,7 @@ namespace sl {
     struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; bool down = false; int corner = 0; int wait = -1; int steps = 0; u8* blk = nullptr; Vec3f at{}; };
     static EditTf s_ETf;
     float s_TfPuff = 0.7f;   /* puff size, live-tunable */
+    int s_TfWaterSteps = 5;   /* water applies (3 left an island tile in a river undug until pressed again) */
     void PlayEditFxScaled(const char* effect, const char* sound, const Vec3f& at, float scale);
     int s_TfFirstWait = 2, s_TfStepWait = 1;   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
@@ -3685,7 +3686,7 @@ namespace sl {
             }
             /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
                one call left a dug tile without water */
-            if (s_ETf.water && ++s_ETf.steps < 3) s_ETf.wait = s_TfStepWait;
+            if (s_ETf.water && ++s_ETf.steps < s_TfWaterSteps) s_ETf.wait = s_TfStepWait;
             else { s_ETf.wait = -1; s_ETf.steps = 0; }
         }
         if (s_ETf.wait > 0) return;
@@ -4485,7 +4486,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.79-etf25 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.79-etf26 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
