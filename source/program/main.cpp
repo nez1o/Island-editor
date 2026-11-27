@@ -3582,7 +3582,7 @@ namespace sl {
        20 frames later (straight after the check it did nothing: the real tool waits for its swing). */
     struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; bool down = false; int corner = 0; int wait = -1; int steps = 0; u8* blk = nullptr; Vec3f at{}; };
     static EditTf s_ETf;
-    int s_TfFirstWait = 2, s_TfStepWait = 3;   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
+    int s_TfFirstWait = 1, s_TfStepWait = 1;   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
     struct TfJob { float x, z; bool water, down; int corner; };
     static TfJob s_TfJobs[32];
@@ -4360,7 +4360,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.75-etf19 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.75-etf20 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
