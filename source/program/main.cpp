@@ -1354,6 +1354,37 @@ namespace sl {
         static bool s_LeftWas = false;
         bool left = (newest >> 12) & 1;
         bool cursorMode = s_CursorQueryTick && NowTick() - s_CursorQueryTick < MsTicks(150);
+        /* Terraform mode (sai): D-pad down in cursor mode switches it on / off. While on, the game sees
+           no buttons at all (only the sticks, so the cursor and camera still move) and A raises a cliff,
+           B lowers one, X digs water, Y fills it. */
+        {
+            static bool s_TfMode = false, s_DownWas = false;
+            static u64 s_TfWas = 0;
+            bool down = (newest >> 15) & 1;
+            if (!FeatureOn("editor_terraform")) s_TfMode = false;
+            else if (down && !s_DownWas && (cursorMode || s_TfMode) && !SpawnBusy()) {
+                s_TfMode = !s_TfMode;
+                if (LiveLayout(s_EditLayout))
+                    PlayEditFx(nullptr, s_TfMode ? "家具をつかむ" : "家具をはなす", *reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor));
+                Log("editor terraform mode %s", s_TfMode ? "on" : "off");
+            }
+            s_DownWas = down;
+            if (s_TfMode) {
+                u64 pressed = newest & ~s_TfWas;
+                s_TfWas = newest;
+                if (LiveLayout(s_EditLayout) && (pressed & 0xf)) {
+                    const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
+                    if (pressed & 1) EditTerraformQueue(c->x, c->z, false, false);        /* A: raise */
+                    else if (pressed & 2) EditTerraformQueue(c->x, c->z, false, true);    /* B: lower */
+                    else if (pressed & 4) EditTerraformQueue(c->x, c->z, true, false);    /* X: dig water */
+                    else if (pressed & 8) EditTerraformQueue(c->x, c->z, true, true);     /* Y: fill water */
+                }
+                const u64 sticks = 0xff0000ull;   /* stick directions (bits 16-23) stay */
+                for (int i = 0; i < count && i < 16; i++) *reinterpret_cast<u64*>(s + i * 0x28 + 8) &= sticks;
+                return;
+            }
+            s_TfWas = newest;
+        }
         if (cursorMode && s_SpawnMode) { s_SpawnMode = false; s_SpawnBody = nullptr; Log("spawn menu: closed"); }
         if (left && !s_LeftWas && cursorMode && !SpawnWithin(0, 400)) {
             s_SpawnAt = NowTick();
@@ -1385,13 +1416,7 @@ namespace sl {
             u8* body = (y && !s_YWas) ? NearestRemovable() : NearestStructure();
             if (!body) {
                 const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
-                if ((zl && !s_ZlWas) || (zr && !s_ZrWas)) {
-                    if (FeatureOn("editor_terraform")) {
-                        EditTerraformQueue(c->x, c->z, zr && !s_ZrWas, (newest >> 6) & 1);   /* L held: lower / fill */
-                        if (zl) s_Hiding[1] = true;
-                        if (zr) s_Hiding[2] = true;
-                    }
-                } else Log("structures: no bridge or incline near the cursor (%d, %d)", (int)c->x, (int)c->z);
+                Log("structures: no bridge or incline near the cursor (%d, %d)", (int)c->x, (int)c->z);
             } else if (y && !s_YWas) {
                 if (RemoveStructure(body)) s_HoverHandle = 0;
             } else {
@@ -3825,7 +3850,7 @@ namespace sl {
         { "unlock_all", "Unlock everything", "All phone apps, construction permits and HHP unlocks." },
         { "cliff_stack", "Stacked cliffs", "The cliff tool stacks a cliff on a flush edge, instantly, with solid walls." },
         { "terraform_anywhere", "Terraform anywhere", "Cliffs and water anywhere: every terraforming rule and error skipped. Back up your save." },
-        { "editor_terraform", "Editor terraforming", "In the island editor, ZL on an empty spot raises / removes a cliff, ZR digs water." },
+        { "editor_terraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (A raise, B lower, X dig water, Y fill water)." },
         { "fences_anywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)." },
     };
     static const int k_SpeedSteps[] = { 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60 };
@@ -4245,7 +4270,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.73-etf12 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.73-etf13 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
