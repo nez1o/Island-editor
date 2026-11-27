@@ -3505,7 +3505,8 @@ namespace sl {
         *reinterpret_cast<u32*>(req + 0x24) = 1;
         *reinterpret_cast<u32*>(blk + 440) = 0;
         *reinterpret_cast<u64*>(blk + 280) = 0x100000000ull;
-        return reinterpret_cast<u32 (*)(u8*, u8*)>(Main(water ? 0x21e2e54 : 0x21e37a0))(blk + 0x1c0, req);
+        /* 0x21e2e54 (0x23928a0) is the PATH tool's check (it made a custom-design tile); water is 0x21e24dc (0x23ad658) */
+        return reinterpret_cast<u32 (*)(u8*, u8*)>(Main(water ? 0x21e24dc : 0x21e37a0))(blk + 0x1c0, req);
     }
     static u8* TfBlock() {
         uintptr_t g = *reinterpret_cast<uintptr_t*>(Main(0x4ab4f78));
@@ -3529,7 +3530,7 @@ namespace sl {
             if (s_ETf.steps == 0) PlayEditFx("道造成煙：四角", "道造成煙：四角", s_ETf.at);
             /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
                one call left a dug tile without water */
-            if (s_ETf.water && ++s_ETf.steps < 3) s_ETf.wait = 12;
+            if (false && ++s_ETf.steps < 3) s_ETf.wait = 12;
             else { s_ETf.wait = -1; s_ETf.steps = 0; }
         }
         if (!s_ETf.pending.exchange(0)) return;
@@ -3570,7 +3571,7 @@ namespace sl {
         *reinterpret_cast<u32*>(req + 0x24) = (u32)(water ? s_Tf.kind - 10 : s_Tf.kind);
         *reinterpret_cast<u32*>(blk + 440) = 0;
         *reinterpret_cast<u64*>(blk + 280) = 0x100000000ull;
-        u32 r = reinterpret_cast<u32 (*)(u8*, u8*)>(Main(water ? 0x21e2e54 : 0x21e37a0))(blk + 0x1c0, req);
+        u32 r = reinterpret_cast<u32 (*)(u8*, u8*)>(Main(water ? 0x21e24dc : 0x21e37a0))(blk + 0x1c0, req);
         const u32* c = reinterpret_cast<const u32*>(blk + 0x1c0);
         Log("tf: kind %d y %d tile %d %d (player %d %d) -> %u  [+8]=%x [+0x28]=%x [+0x38]=%x [+0x3c]=%x [+0x40]=%x [+0x48]=%x",
             s_Tf.kind, (int)y, (int)tx, (int)tz, (int)p.x, (int)p.z, r, c[2], c[10], c[14], c[15], c[16], c[18]);
@@ -4225,7 +4226,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.72-etf8 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.72-etf9 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
