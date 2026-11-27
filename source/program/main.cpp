@@ -3571,11 +3571,15 @@ namespace sl {
     /* Terraform test (dbg "tf <dx> <dz> <apply>"): run the land-making check 0x21e37a0 for the tile at
        player + (dx, dz) on the game thread, like the cliff tool does (0x2387a58), and with apply the
        "do it" call 0x1293458 (block +0x11c = 3, like 0x23894c4). Results go to the log. */
+    bool s_TfApplying = false;
+    bool s_TfInstant = true;   /* live-tunable */
     struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; int wait = -1; u8* blk = nullptr; int kind = 1; float py = -1; };
     static TfTest s_Tf;
     static void TfApply(u8* blk) {
         *reinterpret_cast<u32*>(blk + 284) = 3;
+        s_TfApplying = true;
         reinterpret_cast<void (*)(u8*)>(Main(0x1293458))(blk + 0x1c0);
+        s_TfApplying = false;
         const u32* c = reinterpret_cast<const u32*>(blk + 0x1c0);
         Log("tf: applied  now [+0x28]=%x [+0x38]=%x [+0x48]=%x", c[10], c[14], c[18]);
     }
@@ -4454,7 +4458,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.78-etf22 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.78-etf23 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
@@ -5096,6 +5100,7 @@ HOOK_DEFINE_TRAMPOLINE(CliffDecision) {
 HOOK_DEFINE_TRAMPOLINE(TerrainApplyFix) {
     static u64 Callback(u64 prev, sl::TerrainApplyArgs* a) {
         sl::FixTerrainBlock(a);
+        if (sl::s_TfApplying && sl::s_TfInstant) a->animate = 0;   /* editor terraforming: no rise / sink animation */
         return Orig(prev, a);
     }
 };
