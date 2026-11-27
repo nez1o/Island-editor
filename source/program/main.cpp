@@ -1382,13 +1382,41 @@ namespace sl {
             }
             if (s_TfMode) {
                 u64 pressed = fresh;
-                if (LiveLayout(s_EditLayout) && (pressed & 0x4f)) {
+                /* A raise, B lower, X dig water, Y fill water, L waterfall. Holding the button and moving
+                   the cursor keeps going on every tile it passes (like painting paths). */
+                static u64 s_Act = 0;
+                static int s_ActTx = 0, s_ActTz = 0;
+                auto run = [](u64 act, int ix, int iz) {
+                    float x = ix * 10.0f + 5.0f, z = iz * 10.0f + 5.0f;
+                    if (act & 1) EditTerraformQueue(x, z, false, false);
+                    else if (act & 2) EditTerraformQueue(x, z, false, true);
+                    else if (act & 4) EditTerraformQueue(x, z, true, false);
+                    else if (act & 8) EditTerraformQueue(x, z, true, true);
+                    else if (act & 0x40) EditWaterfall(x, z);
+                };
+                if (LiveLayout(s_EditLayout)) {
                     const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
-                    if (pressed & 1) EditTerraformQueue(c->x, c->z, false, false);        /* A: raise */
-                    else if (pressed & 2) EditTerraformQueue(c->x, c->z, false, true);    /* B: lower */
-                    else if (pressed & 4) EditTerraformQueue(c->x, c->z, true, false);    /* X: dig water */
-                    else if (pressed & 8) EditTerraformQueue(c->x, c->z, true, true);     /* Y: fill water */
-                    else if (pressed & 0x40) EditWaterfall(c->x, c->z);                     /* L: waterfall */
+                    int ix = (int)(c->x / 10.0f), iz = (int)(c->z / 10.0f);
+                    if (pressed & 0x4f) {
+                        s_Act = pressed & 0x4f; s_Act &= -s_Act;   /* one action: the lowest button */
+                        s_ActTx = ix; s_ActTz = iz;
+                        run(s_Act, ix, iz);
+                    } else if (s_Act) {
+                        int bit = __builtin_ctzll(s_Act);
+                        if (now - s_Seen[bit] > MsTicks(120)) s_Act = 0;   /* released */
+                        else if (ix != s_ActTx || iz != s_ActTz) {
+                            /* every tile on the way, so a fast cursor leaves no gaps */
+                            int dx = ix - s_ActTx, dz = iz - s_ActTz;
+                            int n = (dx < 0 ? -dx : dx) > (dz < 0 ? -dz : dz) ? (dx < 0 ? -dx : dx) : (dz < 0 ? -dz : dz);
+                            if (n > 12) run(s_Act, ix, iz);   /* a jump, not a drag */
+                            else for (int k = 1; k <= n; k++) {
+                                int tx = s_ActTx + (dx * k + (dx > 0 ? n / 2 : -(n / 2))) / n;
+                                int tz = s_ActTz + (dz * k + (dz > 0 ? n / 2 : -(n / 2))) / n;
+                                run(s_Act, tx, tz);
+                            }
+                            s_ActTx = ix; s_ActTz = iz;
+                        }
+                    }
                 }
                 const u64 sticks = 0xff0000ull;   /* stick directions (bits 16-23) stay */
                 for (int i = 0; i < count && i < 16; i++) *reinterpret_cast<u64*>(s + i * 0x28 + 8) &= sticks;
@@ -3557,7 +3585,7 @@ namespace sl {
     int s_TfFirstWait = 2, s_TfStepWait = 3;   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
     struct TfJob { float x, z; bool water, down; int corner; };
-    static TfJob s_TfJobs[4];
+    static TfJob s_TfJobs[32];
     static std::atomic<int> s_TfJobHead{0}, s_TfJobTail{0};
     void EditTerraformQueue(float x, float z, bool water, bool down, int corner) {
         /* the same press can arrive through more than one controller read: drop a repeat within 250 ms */
@@ -3567,8 +3595,8 @@ namespace sl {
             s_Last.corner == corner) return;
         s_LastAt = now; s_Last = { x, z, water, down, corner };
         int t = s_TfJobTail.load();
-        if (t - s_TfJobHead.load() >= 4) return;
-        s_TfJobs[t & 3] = { x, z, water, down, corner };
+        if (t - s_TfJobHead.load() >= 32) return;
+        s_TfJobs[t & 31] = { x, z, water, down, corner };
         s_TfJobTail.store(t + 1);
     }
     static float GroundAt(float x, float z) {
@@ -3605,7 +3633,7 @@ namespace sl {
         if (s_ETf.wait > 0) return;
         int head = s_TfJobHead.load();
         if (head == s_TfJobTail.load()) return;
-        { const TfJob& j = s_TfJobs[head & 3]; s_ETf.x = j.x; s_ETf.z = j.z; s_ETf.water = j.water; s_ETf.down = j.down; s_ETf.corner = j.corner; }
+        { const TfJob& j = s_TfJobs[head & 31]; s_ETf.x = j.x; s_ETf.z = j.z; s_ETf.water = j.water; s_ETf.down = j.down; s_ETf.corner = j.corner; }
         s_TfJobHead.store(head + 1);
         u8* blk = TfBlock();
         if (!blk) { Log("editor terraform: no land-making block"); return; }
@@ -4332,7 +4360,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.74-etf18 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.75-etf19 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
