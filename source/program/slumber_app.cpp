@@ -1131,7 +1131,7 @@ namespace sl::app {
     static std::atomic<u64> s_ToastAt{0};
     static std::atomic<u32> s_ToastSeq{0};
     static char s_ToastText[32];
-    static bool s_ToastSwitch = false;
+    static int s_ToastSwitch = 0;
     static int s_ToastReady = 0;              /* 0 not tried, 1 ready, -1 failed */
     static NvnObject s_ToastPool;
     static u32* s_ToastUnder = nullptr;       /* mapped pool: the window's pixels, rows as in the texture */
@@ -1142,7 +1142,7 @@ namespace sl::app {
     static float s_ToastScale = 0; static bool s_ToastBgr = false;
     static int s_ToastW = 0, s_ToastHpx = 0;
 
-    void Toast(const char* text, bool on) {
+    void Toast(const char* text, int on) {
         size_t n = 0;
         for (; text[n] && n + 1 < sizeof(s_ToastText); n++) s_ToastText[n] = text[n];
         s_ToastText[n] = 0;
@@ -1179,15 +1179,16 @@ namespace sl::app {
         const Fonts* f = s_F; int c0 = s_ClipY0, c1 = s_ClipY1, x0 = s_ClipX0, x1 = s_ClipX1;
         s_Scale = scale; s_Bgr = bgr; s_Flip = false; s_F = scale > 1.0f ? &k_Fonts2 : &k_Fonts1;
         int sw = U(60), shh = U(28), pad = U(22);
-        int w = pad + TextWidth(s_F->body, s_ToastText) + U(16) + sw + U(12), h = U(ToastH);
+        if (s_ToastSwitch < 0) sw = 0;
+        int w = pad + TextWidth(s_F->body, s_ToastText) + (sw ? U(16) + sw + U(12) : pad), h = U(ToastH);
         if ((size_t)w * h * 4 > ToastBytes) w = (int)(ToastBytes / 4 / h);
         s_Canvas = s_ToastFg; s_PixW = w; s_PixH = h;
         s_ClipY0 = 0; s_ClipY1 = h; s_ClipX0 = 0; s_ClipX1 = w;
         FillRect(0, 0, w, h, ColBg);
         DrawText(s_F->body, pad, (h + s_F->body->ascent * 7 / 10) / 2, s_ToastText, ColText);
         int sx = w - U(12) - sw, sy = (h - shh) / 2;
-        FillRound(sx, sy, sw, shh, shh / 2, s_ToastSwitch ? ColOn : ColOff);
-        DrawText(s_F->small, sx + sw / 2, sy + (shh + s_F->small->ascent * 7 / 10) / 2, s_ToastSwitch ? "ON" : "OFF",
+        if (sw) FillRound(sx, sy, sw, shh, shh / 2, s_ToastSwitch ? ColOn : ColOff);
+        if (sw) DrawText(s_F->small, sx + sw / 2, sy + (shh + s_F->small->ascent * 7 / 10) / 2, s_ToastSwitch ? "ON" : "OFF",
                  s_ToastSwitch ? ColWhite : ColOffText, 0, 1);
         float r = h / 2.0f;
         for (int y = 0; y < h; y++)
