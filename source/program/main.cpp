@@ -3530,7 +3530,7 @@ namespace sl {
             if (s_ETf.steps == 0) PlayEditFx("道造成煙：四角", "道造成煙：四角", s_ETf.at);
             /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
                one call left a dug tile without water */
-            if (false && ++s_ETf.steps < 3) s_ETf.wait = 12;
+            if (s_ETf.water && ++s_ETf.steps < 3) s_ETf.wait = 12;
             else { s_ETf.wait = -1; s_ETf.steps = 0; }
         }
         if (!s_ETf.pending.exchange(0)) return;
@@ -4226,7 +4226,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.72-etf9 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.72-etf10 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
