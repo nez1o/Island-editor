@@ -1346,6 +1346,7 @@ namespace sl {
     }
 
     /* Controller reads (all of them pass here): D-pad left -> spawn; X fed in 60..110 ms later. */
+    void EditTerraformQueue(float x, float z, bool water);
     void EditorPad(void* states, int count) {
         if (!states || count <= 0 || !EditorMap() || s_EditClosing) return;
         u8* s = reinterpret_cast<u8*>(states);
@@ -1384,7 +1385,13 @@ namespace sl {
             u8* body = (y && !s_YWas) ? NearestRemovable() : NearestStructure();
             if (!body) {
                 const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
-                Log("structures: no bridge or incline near the cursor (%d, %d)", (int)c->x, (int)c->z);
+                if ((zl && !s_ZlWas) || (zr && !s_ZrWas)) {
+                    if (FeatureOn("editor_terraform")) {
+                        EditTerraformQueue(c->x, c->z, zr && !s_ZrWas);
+                        if (zl) s_Hiding[1] = true;
+                        if (zr) s_Hiding[2] = true;
+                    }
+                } else Log("structures: no bridge or incline near the cursor (%d, %d)", (int)c->x, (int)c->z);
             } else if (y && !s_YWas) {
                 if (RemoveStructure(body)) s_HoverHandle = 0;
             } else {
@@ -2121,7 +2128,9 @@ namespace sl {
 
     void ShrinkTick();
     void TurnPopTick();
+    void EditTerraformTickExt();
     void BuildingTick() {
+        EditTerraformTickExt();
         HeldTick();
         TurnPopTick();
         ShrinkTick();
@@ -3483,6 +3492,58 @@ namespace sl {
         const u32* c = reinterpret_cast<const u32*>(blk + 0x1c0);
         Log("tf: applied  now [+0x28]=%x [+0x38]=%x [+0x48]=%x", c[10], c[14], c[18]);
     }
+    /* One land-making check for a tile (world units), the player pretended at (px, y, pz). kind 1 =
+       cliff check (raises on grass / removes a cliff, decided by the tile), water = the water check. */
+    static u32 TfCheck(u8* blk, float tx, float tz, float y, float px, float pz, bool water) {
+        alignas(16) static u8 req[0x40];
+        memset(req, 0, sizeof(req));
+        *reinterpret_cast<uintptr_t*>(req) = *reinterpret_cast<uintptr_t*>(Main(0x4ac2ef8)) + 0x10;
+        float* f = reinterpret_cast<float*>(req + 8);
+        f[0] = tx; f[1] = y; f[2] = tz;
+        float* q = reinterpret_cast<float*>(req + 0x14);
+        q[0] = px; q[1] = y; q[2] = pz;
+        *reinterpret_cast<u32*>(req + 0x24) = 1;
+        *reinterpret_cast<u32*>(blk + 440) = 0;
+        *reinterpret_cast<u64*>(blk + 280) = 0x100000000ull;
+        return reinterpret_cast<u32 (*)(u8*, u8*)>(Main(water ? 0x21e2e54 : 0x21e37a0))(blk + 0x1c0, req);
+    }
+    static u8* TfBlock() {
+        uintptr_t g = *reinterpret_cast<uintptr_t*>(Main(0x4ab4f78));
+        u8* blk = g ? *reinterpret_cast<u8**>(g) : nullptr;
+        return blk ? blk + 0x20 : nullptr;   /* player 0 */
+    }
+
+    /* Island editor terraforming (sai): ZL / ZR on a spot without a bridge / incline = cliff / water at
+       the cursor tile. The check runs as if the player stood one tile north of it; the build follows
+       20 frames later (straight after the check it did nothing: the real tool waits for its swing). */
+    struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; int wait = -1; u8* blk = nullptr; Vec3f at{}; };
+    static EditTf s_ETf;
+    void EditTerraformQueue(float x, float z, bool water) {
+        if (s_ETf.pending.load() || s_ETf.wait > 0) return;
+        s_ETf.x = x; s_ETf.z = z; s_ETf.water = water;
+        s_ETf.pending = 1;
+    }
+    static void EditTerraformTick() {
+        if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
+            TfApply(s_ETf.blk);
+            PlayEditFx("道造成煙：四角", "道造成煙：四角", s_ETf.at);
+            s_ETf.wait = -1;
+        }
+        if (!s_ETf.pending.exchange(0)) return;
+        u8* blk = TfBlock();
+        if (!blk) { Log("editor terraform: no land-making block"); return; }
+        float tx = (float)((int)(s_ETf.x / 10.0f)) * 10.0f + 5.0f;
+        float tz = (float)((int)(s_ETf.z / 10.0f)) * 10.0f + 5.0f;
+        using HeightFn = float (*)(float, float*, u32*, u64);
+        float pt[3] = { tx, 0.0f, tz - 10.0f };
+        float y = reinterpret_cast<HeightFn>(exl::util::modules::GetTargetOffset(GroundHeight))(0.0f, pt, nullptr, 0);
+        u32 r = TfCheck(blk, tx, tz, y, tx, tz - 10.0f, s_ETf.water);
+        Log("editor terraform: %s at %d %d (y %d) -> %u", s_ETf.water ? "water" : "cliff", (int)tx, (int)tz, (int)y, r);
+        if (r == 2) return;
+        s_ETf.blk = blk; s_ETf.at = { tx, y, tz }; s_ETf.wait = 20;
+    }
+
+    void EditTerraformTickExt() { EditTerraformTick(); }
     static void TfRun(u8* player) {
         if (s_Tf.wait > 0 && --s_Tf.wait == 0 && s_Tf.blk) { TfApply(s_Tf.blk); s_Tf.wait = -1; }
         if (!s_Tf.pending.exchange(0) || !player) return;
@@ -3741,6 +3802,7 @@ namespace sl {
         { "unlock_all", "Unlock everything", "All phone apps, construction permits and HHP unlocks." },
         { "cliff_stack", "Stacked cliffs", "The cliff tool stacks a cliff on a flush edge, instantly, with solid walls." },
         { "terraform_anywhere", "Terraform anywhere", "Cliffs and water anywhere: every terraforming rule and error skipped. Back up your save." },
+        { "editor_terraform", "Editor terraforming", "In the island editor, ZL on an empty spot raises / removes a cliff, ZR digs water." },
         { "fences_anywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)." },
     };
     static const int k_SpeedSteps[] = { 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60 };
@@ -4160,7 +4222,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.71-etf6 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.72-etf7 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");

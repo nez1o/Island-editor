@@ -224,4 +224,5 @@ static Feature g_Features[] = {
     {"cliff_stack", "Cliff tool stacks a cliff on a flush edge (instant, like a save editor)", nullptr, 0, true, false},
     {"fences_anywhere", "Fences anywhere", k_fences_anywhere, sizeof(k_fences_anywhere) / sizeof(PatchWord), true, false},
     {"terraform_anywhere", "Terraform anywhere", k_terraform_anywhere, sizeof(k_terraform_anywhere) / sizeof(PatchWord), true, false},
+    {"editor_terraform", "Editor terraforming (ZL cliff / ZR water)", nullptr, 0, true, false},
 };
