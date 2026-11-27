@@ -3755,11 +3755,12 @@ namespace sl {
         s_RoadQuiet = true;
         ctx->X[0] = 0;
     }
-    /* 0x13e1308: after 0x21e3c80, bit 0 set = leave quietly (no "can't" sound / message). */
-    void RoadQuietHook(exl::hook::InlineCtx* ctx) {
-        if (!s_RoadQuiet) return;
+    /* 0x21e3c80 (the road step calls it after a failed check; bit 0 set = leave quietly, no "can't"
+       sound / message). Hooked at its entry: an inline hook on the tbnz after the call crashed. */
+    bool RoadQuietTake() {
+        if (!s_RoadQuiet) return false;
         s_RoadQuiet = false;
-        ctx->X[0] = 1;
+        return true;
     }
     /* After the editor's apply (0x13e14f0): water needs the apply twice more. */
     void RoadApplied(exl::hook::InlineCtx* ctx) {
@@ -4447,7 +4448,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.77-road4 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.77-road5 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
@@ -4878,7 +4879,9 @@ static bool PaneNamed(u64 p, const char* want) {
     return p && !(p & 7) && strncmp(reinterpret_cast<const char*>(p + 0xb0), want, 24) == 0;
 }
 HOOK_DEFINE_INLINE(RoadCheckHook) { static void Callback(exl::hook::InlineCtx* ctx) { sl::RoadCheck(ctx); } };
-HOOK_DEFINE_INLINE(RoadQuiet) { static void Callback(exl::hook::InlineCtx* ctx) { sl::RoadQuietHook(ctx); } };
+HOOK_DEFINE_TRAMPOLINE(RoadQuiet) {
+    static u32 Callback(void* a, void* b, void* c, void* d) { return sl::RoadQuietTake() ? 1u : Orig(a, b, c, d); }
+};
 HOOK_DEFINE_INLINE(RoadAppliedHook) { static void Callback(exl::hook::InlineCtx* ctx) { sl::RoadApplied(ctx); } };
 HOOK_DEFINE_INLINE(ThemeBannerHide) {
     static void Callback(exl::hook::InlineCtx* ctx) {
@@ -5338,7 +5341,7 @@ extern "C" void exl_main(void* x0, void* x1) {
     ThemeBannerHide::InstallAtOffset(0x345d81c);
     RoadCheckHook::InstallAtOffset(0x13e12bc);     /* right after the road check 0x21e3bbc */
     RoadAppliedHook::InstallAtOffset(0x13e14f4);   /* right after the road apply 0x1293458 */
-    RoadQuiet::InstallAtOffset(0x13e1308);         /* after the road "can't" check 0x21e3c80 */
+    RoadQuiet::InstallAtOffset(0x21e3c80);         /* the road "can't" step */
     /* the speed setter right after "fmov s0, #1.0" in each wipe command */
     for (u32 off : { 0x2cb5c88u, 0x2cb5e80u, 0x2cb5f98u, 0x2cb75fcu }) EditorWipeSpeed::InstallAtOffset(off);
 }
