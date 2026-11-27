@@ -1387,7 +1387,12 @@ namespace sl {
                 for (int i = 0; i < count && i < 16; i++) *reinterpret_cast<u64*>(s + i * 0x28 + 8) &= ~(1ull << 15);
                 return;
             }
-            else if (down && (cursorMode || s_TfMode) && !SpawnBusy() && now - s_TfToggled > MsTicks(400)) {
+            else if (down && cursorMode && !s_TfMode && !SpawnBusy() && now - s_TfToggled > MsTicks(400)) {
+                /* the old separate terraform mode (it hid every button, + too) is gone: tools live in path mode */
+                s_TfToggled = now;
+                app::Toast("Press + for path mode, then D-pad down", -1);
+            }
+            else if (down && s_TfMode && now - s_TfToggled > MsTicks(400)) {
                 Log("editor terraform: D-pad down (%d reads, sampling %ld, %ld ms after the last switch)", count,
                     (long)*reinterpret_cast<s64*>(s), (long)((now - s_TfToggled) * 1000 / nn::os::GetSystemTickFrequency()));
                 s_TfToggled = now;
@@ -4431,7 +4436,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.76-road1 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.76-road2 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
