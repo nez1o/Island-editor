@@ -3475,9 +3475,16 @@ namespace sl {
     /* Terraform test (dbg "tf <dx> <dz> <apply>"): run the land-making check 0x21e37a0 for the tile at
        player + (dx, dz) on the game thread, like the cliff tool does (0x2387a58), and with apply the
        "do it" call 0x1293458 (block +0x11c = 3, like 0x23894c4). Results go to the log. */
-    struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; };
+    struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; int wait = -1; u8* blk = nullptr; };
     static TfTest s_Tf;
+    static void TfApply(u8* blk) {
+        *reinterpret_cast<u32*>(blk + 284) = 3;
+        reinterpret_cast<void (*)(u8*)>(Main(0x1293458))(blk + 0x1c0);
+        const u32* c = reinterpret_cast<const u32*>(blk + 0x1c0);
+        Log("tf: applied  now [+0x28]=%x [+0x38]=%x [+0x48]=%x", c[10], c[14], c[18]);
+    }
     static void TfRun(u8* player) {
+        if (s_Tf.wait > 0 && --s_Tf.wait == 0 && s_Tf.blk) { TfApply(s_Tf.blk); s_Tf.wait = -1; }
         if (!s_Tf.pending.exchange(0) || !player) return;
         uintptr_t g = *reinterpret_cast<uintptr_t*>(Main(0x4ab4f78));
         u8* blk = g ? *reinterpret_cast<u8**>(g) : nullptr;
@@ -3500,11 +3507,8 @@ namespace sl {
         const u32* c = reinterpret_cast<const u32*>(blk + 0x1c0);
         Log("tf: tile %d %d (player %d %d) -> %u  [+8]=%x [+0x28]=%x [+0x38]=%x [+0x3c]=%x [+0x40]=%x [+0x48]=%x",
             (int)tx, (int)tz, (int)p.x, (int)p.z, r, c[2], c[10], c[14], c[15], c[16], c[18]);
-        if (s_Tf.apply && r != 2) {
-            *reinterpret_cast<u32*>(blk + 284) = 3;
-            reinterpret_cast<void (*)(u8*)>(Main(0x1293458))(blk + 0x1c0);
-            Log("tf: applied");
-        }
+        if (s_Tf.apply == 1 && r != 2) TfApply(blk);
+        else if (s_Tf.apply > 1 && r != 2) { s_Tf.blk = blk; s_Tf.wait = s_Tf.apply; }   /* apply N frames later */
     }
 
     void EditorTick(u8* player) {
@@ -4154,7 +4158,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.71-etf1 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.71-etf2 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
