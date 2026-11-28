@@ -3573,6 +3573,10 @@ namespace sl {
        player + (dx, dz) on the game thread, like the cliff tool does (0x2387a58), and with apply the
        "do it" call 0x1293458 (block +0x11c = 3, like 0x23894c4). Results go to the log. */
     bool s_TfApplying = false;
+    /* fallback spots to pretend to stand at when the picked side is refused (live-tunable: a land tile in
+       a river only takes "standing on it", which digs late) */
+    float s_TfTry[8][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 }, { 0, -3 }, { 0, 3 }, { -3, 0 }, { 3, 0 } };
+    float s_TfTryDy = 0.0f, s_TfPlayerDy = 0.0f;
     bool s_TfInstant = true;   /* live-tunable */
     struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; int wait = -1; u8* blk = nullptr; int kind = 1; float py = -1; };
     static TfTest s_Tf;
@@ -3593,7 +3597,7 @@ namespace sl {
         float* f = reinterpret_cast<float*>(req + 8);
         f[0] = tx; f[1] = y; f[2] = tz;
         float* q = reinterpret_cast<float*>(req + 0x14);
-        q[0] = px; q[1] = y; q[2] = pz;
+        q[0] = px; q[1] = y + s_TfPlayerDy; q[2] = pz;
         *reinterpret_cast<u32*>(req + 0x24) = 1;
         *reinterpret_cast<u32*>(blk + 440) = 0;
         *reinterpret_cast<u64*>(blk + 280) = 0x100000000ull;
@@ -3736,12 +3740,13 @@ namespace sl {
         if (r == 2) {
             /* refused from there (e.g. a land tile with water all round: no neighbour to stand on):
                try the other sides, then standing on the tile itself */
-            static const float k_Try[8][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 }, { 0, -3 }, { 0, 3 }, { -3, 0 }, { 3, 0 } };
             for (int k = 0; k < 8 && r == 2; k++) {
-                px = tx + k_Try[k][0]; pz = tz + k_Try[k][1];
+                px = tx + s_TfTry[k][0]; pz = tz + s_TfTry[k][1];
                 if (k < 4 && px == tx + nb[pick][0] && pz == tz + nb[pick][1]) continue;
+                s_TfPlayerDy = s_TfTryDy;
                 r = TfCheck(blk, tx, tz, y, px, pz, water);
-                if (r != 2) Log("editor terraform: ok standing at %d %d", (int)px, (int)pz);
+                s_TfPlayerDy = 0.0f;
+                if (r != 2) Log("editor terraform: ok standing at %.1f %.1f (dy %.1f) -> %u", (double)px, (double)pz, (double)s_TfTryDy, r);
             }
         }
         return r;
@@ -4486,7 +4491,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.79-etf26 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.79-etf27 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
