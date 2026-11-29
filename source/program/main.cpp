@@ -1353,7 +1353,7 @@ namespace sl {
     /* Path mode tools (sai): D-pad down in the editor's path mode switches what A lays / erases:
        0 path (the game's own), 1 cliff, 2 water, 3 waterfall. Editor state +0x3c0 = 0x13 in path mode. */
     int s_PathTool = 0;
-    int s_TfReleaseMs = 70, s_TfRepeatMs = 120;   /* A counts as released after this; same-tile re-press guard (live-tunable; 600 made quick re-presses wait a second, sai) */
+    int s_TfReleaseMs = 35, s_TfRepeatMs = 25;   /* A counts as released after this; same-tile re-press guard (live-tunable; 600 made quick re-presses wait a second, sai) */
     [[maybe_unused]] static bool RoadMode() {
         return LiveLayout(s_EditLayout) && *reinterpret_cast<const u32*>(s_EditLayout + 0x3c0) == 0x13;
     }
@@ -3618,9 +3618,9 @@ namespace sl {
     struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; bool down = false; int corner = 0; int wait = -1; int steps = 0; int prep = 0; u8* blk = nullptr; Vec3f at{}; };
     static EditTf s_ETf;
     float s_TfPuff = 0.7f;   /* puff size, live-tunable */
-    int s_TfWaterSteps = 5;   /* water applies (3 left an island tile in a river undug until pressed again) */
+    int s_TfWaterSteps = 3;   /* water applies (3 left an island tile in a river undug until pressed again) */
     void PlayEditFxScaled(const char* effect, const char* sound, const Vec3f& at, float scale);
-    int s_TfFirstWait = 2, s_TfStepWait = 1;   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
+    int s_TfFirstWait = 1, s_TfStepWait = 1;   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
     struct TfJob { float x, z; bool water, down; int corner; };
     static TfJob s_TfJobs[32];
@@ -3679,14 +3679,17 @@ namespace sl {
             }
         }
     }
+    int s_TfJobsPerFrame = 4;   /* with 0-frame waits, this many tiles a frame (live-tunable) */
     static void EditTerraformTick() {
+      for (int pass = 0; pass < s_TfJobsPerFrame; pass++) {
         if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
+          for (;;) {
             if (s_ETf.prep > 0) {
                 /* "standing on the tile" checks: run the game's prepare step first, like the editor's own
                    road step does (blk +284 = 2, 0x1292d64: 3 = not yet, 1 = ready, 2 = no) */
                 *reinterpret_cast<u32*>(s_ETf.blk + 284) = 2;
                 u32 pr = reinterpret_cast<u32 (*)(u8*)>(Main(0x1292d64))(s_ETf.blk + 0x1c0);
-                if (pr == 3 && --s_ETf.prep > 0) { s_ETf.wait = 1; return; }
+                if (pr == 3 && --s_ETf.prep > 0) { s_ETf.wait = 1; return; }   /* (inside the apply loop) */
                 Log("editor terraform: prepare -> %u (%d frames left)", pr, s_ETf.prep);
                 s_ETf.prep = 0;
             }
@@ -3701,8 +3704,12 @@ namespace sl {
             }
             /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
                one call left a dug tile without water */
-            if (s_ETf.water && ++s_ETf.steps < s_TfWaterSteps) s_ETf.wait = s_TfStepWait;
-            else { s_ETf.wait = -1; s_ETf.steps = 0; }
+            if (s_ETf.water && ++s_ETf.steps < s_TfWaterSteps) {
+                if (s_TfStepWait <= 0) continue;   /* 0: the next apply straight away, same frame */
+                s_ETf.wait = s_TfStepWait;
+            } else { s_ETf.wait = -1; s_ETf.steps = 0; }
+            break;
+          }
         }
         if (s_ETf.wait > 0) return;
         int head = s_TfJobHead.load();
@@ -3716,8 +3723,10 @@ namespace sl {
         float ht = GroundAt(tx, tz);
         u32 r = TfPrepare(blk, tx, tz, s_ETf.water, s_ETf.down, s_ETf.corner);
         if (r == 2) return;
-        s_ETf.blk = blk; s_ETf.at = { tx, ht, tz }; s_ETf.wait = s_TfFirstWait; s_ETf.steps = 0;
+        s_ETf.blk = blk; s_ETf.at = { tx, ht, tz }; s_ETf.wait = s_TfFirstWait > 0 ? s_TfFirstWait : 1; s_ETf.steps = 0;
         s_ETf.prep = s_TfFallbackUsed && s_TfPrepOn ? 60 : 0;
+        if (s_TfFirstWait > 0) return;   /* 0: apply in this same frame (next pass) */
+      }
     }
     /* Runs the land-making check for a tile with the player pretended next to it (picked by height:
        same level to raise / dig, one lower to lower / fill); 2 = refused. */
@@ -4505,7 +4514,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.79-etf30 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.80-etf31 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
