@@ -3620,7 +3620,7 @@ namespace sl {
     float s_TfPuff = 0.7f;   /* puff size, live-tunable */
     int s_TfWaterSteps = 3;   /* water applies (3 left an island tile in a river undug until pressed again) */
     void PlayEditFxScaled(const char* effect, const char* sound, const Vec3f& at, float scale);
-    int s_TfFirstWait = 1, s_TfStepWait = 1;   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
+    int s_TfFirstWait = 2, s_TfStepWait = 1, s_TfFirstWaitWater = 1;   /* cliffs need 2 (1 left see-through cliffs, sai) */   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
     struct TfJob { float x, z; bool water, down; int corner; };
     static TfJob s_TfJobs[32];
@@ -3723,9 +3723,10 @@ namespace sl {
         float ht = GroundAt(tx, tz);
         u32 r = TfPrepare(blk, tx, tz, s_ETf.water, s_ETf.down, s_ETf.corner);
         if (r == 2) return;
-        s_ETf.blk = blk; s_ETf.at = { tx, ht, tz }; s_ETf.wait = s_TfFirstWait > 0 ? s_TfFirstWait : 1; s_ETf.steps = 0;
+        int first = s_ETf.water ? s_TfFirstWaitWater : s_TfFirstWait;
+        s_ETf.blk = blk; s_ETf.at = { tx, ht, tz }; s_ETf.wait = first > 0 ? first : 1; s_ETf.steps = 0;
         s_ETf.prep = s_TfFallbackUsed && s_TfPrepOn ? 60 : 0;
-        if (s_TfFirstWait > 0) return;   /* 0: apply in this same frame (next pass) */
+        if (first > 0) return;   /* 0: apply in this same frame (next pass) */
       }
     }
     /* Runs the land-making check for a tile with the player pretended next to it (picked by height:
@@ -3762,13 +3763,17 @@ namespace sl {
         if (r == 2) {
             /* refused from there (e.g. a land tile with water all round: no neighbour to stand on):
                try the other sides, then standing on the tile itself */
-            for (int k = 0; k < 8 && r == 2; k++) {
+            /* a dig needs answer 0 (1 from inside a river tile = the "fill" answer: prepare then refuses) */
+            bool dig = water && !down;
+            for (int k = 0; k < 8 && (dig ? r != 0 : r == 2); k++) {
                 px = tx + s_TfTry[k][0]; pz = tz + s_TfTry[k][1];
                 if (k < 4 && px == tx + nb[pick][0] && pz == tz + nb[pick][1]) continue;
                 s_TfPlayerDy = s_TfTryDy;
                 r = TfCheck(blk, tx, tz, y, px, pz, water);
                 s_TfPlayerDy = 0.0f;
+                Log("editor terraform: try %.1f %.1f -> %u", (double)px, (double)pz, r);
                 s_TfFallbackUsed = r != 2;
+                if (dig && r == 1) r = 2;   /* not a dig */
                 if (r != 2) Log("editor terraform: ok standing at %.1f %.1f (dy %.1f) -> %u", (double)px, (double)pz, (double)s_TfTryDy, r);
             }
         }
@@ -4514,7 +4519,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.80-etf31 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.80-etf32 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
