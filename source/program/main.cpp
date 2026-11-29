@@ -3760,13 +3760,15 @@ namespace sl {
         int pick = -1; float best = 1e9f, py = ht;
         for (int k = 0; k < 4; k++) {
             float h = ground(tx + nb[k][0], tz + nb[k][1]);
-            float want = down ? ht - LevelHeight : ht;
+            /* filling water: stand on the land beside it (12 above the water), not in the next water tile
+               (from there the fill answered 1 and left the bottom of a waterfall) */
+            float want = water && down ? ht + 12.0f : down ? ht - LevelHeight : ht;
             float d = h > want ? h - want : want - h;
-            if (down && h >= ht - 1.0f) d += 1000.0f;   /* lowering needs a lower neighbour */
+            if (down && !water && h >= ht - 1.0f) d += 1000.0f;   /* lowering needs a lower neighbour */
             if (d < best) { best = d; pick = k; py = h; }
         }
         float px = tx + nb[pick][0], pz = tz + nb[pick][1];
-        float y = down ? py : ht;
+        float y = down && !water ? py : down ? py : ht;
         u32 r = TfCheck(blk, tx, tz, y, px, pz, water);
         Log("editor terraform: %s%s%s at %d %d (tile y %d, from %d %d y %d) -> %u", corner == 1 ? "corner " : corner == 2 ? "fall " : "", down ? "lower " : "", water ? "water" : "cliff",
             (int)tx, (int)tz, (int)ht, (int)px, (int)pz, (int)py, r);
@@ -4530,7 +4532,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.80-etf34 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.80-etf35 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
