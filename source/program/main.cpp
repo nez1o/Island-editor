@@ -3666,13 +3666,21 @@ namespace sl {
        next to it, so both halves of the fall go. */
     void EditWaterfallRemove(float x, float z) {
         float tx = (float)((int)(x / 10.0f)) * 10.0f + 5.0f, tz = (float)((int)(z / 10.0f)) * 10.0f + 5.0f;
-        float ht = GroundAt(tx, tz);
+        /* the height query reads a fall's top as the river below, so the two halves are told apart by the
+           terrain's level byte (tile +12) */
+        auto elev = [](float x, float z) -> int {
+            u8* t = TerrainTiles();
+            int gx = (int)(x / 10.0f) - 16, gz = (int)(z / 10.0f) - 16;
+            if (!t || gx < 0 || gz < 0 || gx >= TerrainW || gz >= TerrainH) return -1;
+            return t[(gx * TerrainH + gz) * TileSize + TileElev];
+        };
+        int e0 = elev(tx, tz);
         EditTerraformQueue(tx, tz, true, true);
         static const float k_N[4][2] = { { 0, 10 }, { -10, 0 }, { 10, 0 }, { 0, -10 } };
         for (auto& n : k_N) {
             float h = GroundAt(tx + n[0], tz + n[1]);
-            float d = h - ht;
-            if ((d > -LevelHeight - 2.0f && d < -LevelHeight + 2.0f) || (d > LevelHeight - 2.0f && d < LevelHeight + 2.0f)) {
+            int e = elev(tx + n[0], tz + n[1]);
+            if (e >= 0 && e0 >= 0 && (e == e0 + 1 || e == e0 - 1)) {
                 int v = (int)(h + 100.5f) - 100;
                 if (((v % 15) + 15) % 15 != 3) continue;   /* only water */
                 Log("editor terraform: waterfall removed at %d %d and %d %d", (int)tx, (int)tz, (int)(tx + n[0]), (int)(tz + n[1]));
@@ -4522,7 +4530,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.80-etf33 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.80-etf34 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
