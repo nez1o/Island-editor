@@ -3575,7 +3575,7 @@ namespace sl {
     bool s_TfApplying = false;
     /* fallback spots to pretend to stand at when the picked side is refused (live-tunable: a land tile in
        a river only takes "standing on it", which digs late) */
-    float s_TfTry[8][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 }, { 0, -3 }, { 0, 3 }, { -3, 0 }, { 3, 0 } };
+    float s_TfTry[8][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 }, { 0, -5.5f }, { 0, 5.5f }, { -5.5f, 0 }, { 5.5f, 0 } };   /* just over the edge: instant (sai); 3 inside the tile dug late */
     float s_TfTryDy = 0.0f, s_TfPlayerDy = 0.0f;
     bool s_TfInstant = true;   /* live-tunable */
     struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; int wait = -1; u8* blk = nullptr; int kind = 1; float py = -1; };
@@ -4491,7 +4491,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.79-etf27 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.79-etf28 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
