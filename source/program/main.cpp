@@ -3675,7 +3675,6 @@ namespace sl {
             return t[(gx * TerrainH + gz) * TileSize + TileElev];
         };
         int e0 = elev(tx, tz);
-        EditTerraformQueue(tx, tz, true, true);
         static const float k_N[4][2] = { { 0, 10 }, { -10, 0 }, { 10, 0 }, { 0, -10 } };
         for (auto& n : k_N) {
             float h = GroundAt(tx + n[0], tz + n[1]);
@@ -3684,10 +3683,13 @@ namespace sl {
                 int v = (int)(h + 100.5f) - 100;
                 if (((v % 15) + 15) % 15 != 3) continue;   /* only water */
                 Log("editor terraform: waterfall removed at %d %d and %d %d", (int)tx, (int)tz, (int)(tx + n[0]), (int)(tz + n[1]));
-                EditTerraformQueue(tx + n[0], tz + n[1], true, true);
+                /* the bottom first: filled after the top, its check answered 1 and nothing happened */
+                if (e < e0) { EditTerraformQueue(tx + n[0], tz + n[1], true, true, 2); EditTerraformQueue(tx, tz, true, true, 2); }
+                else { EditTerraformQueue(tx, tz, true, true, 2); EditTerraformQueue(tx + n[0], tz + n[1], true, true, 2); }
                 return;
             }
         }
+        EditTerraformQueue(tx, tz, true, true);
     }
     int s_TfJobsPerFrame = 4;   /* with 0-frame waits, this many tiles a frame (live-tunable) */
     static void EditTerraformTick() {
@@ -4532,7 +4534,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.80-etf35 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.80-etf36 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
