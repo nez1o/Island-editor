@@ -32,6 +32,12 @@ import bflan, bntx_write, bc4, swz, bridge_icons
 LAYOUT = 'InteriorWherearenIslands'
 TEXTURE = 'IconSpawnDpad^s'
 TEMPLATE = 'IconCatInteriorPlus^s'      # format / size template for the new texture
+# D-pad down: terraform mode (main.cpp EditorPad). Slot N_KeyBtmInOut_00 > N_KeyBtm_01 (lit arrow +
+# P_IconBtm_00) is the copy on screen; animation _KeyBtm shows it from frame 1 with the game's
+# InteriorGuideIcon* textures. Frame 0 (the island editor) now shows it too, with IconTerraformDpad^s.
+TEXTURE2 = 'IconTerraformDpad^s'
+BTM_SLOTS = [('N_KeyBtm_01', 'P_IconBtm_00'), ('N_KeyBtm_04', 'P_IconBtm_01'),
+             ('N_KeyBtm_05', 'P_IconBtm_02'), ('N_KeyBtm_00', 'P_IconBtm_03')]
 # (lit slot pane, its icon pane = material, the game's icon texture, frame where the game shows it)
 SLOTS = [('N_KeyLeft_03', 'P_Season_01', 'GuideIconSeasons^s', 2),   # the copy on screen
          ('N_KeyLeft_02', 'P_Season_00', 'GuideIconSeasons^s', 2)]
@@ -64,6 +70,30 @@ def spawn_icon(size=128, ss=4):
     return img
 
 
+def terraform_icon(size=128, ss=4):
+    """0-255 mask: a two-level cliff (front view, steps) with an up / down arrow above the high side."""
+    N = size * ss
+    def inside(x, y):
+        u, v = x / N, y / N
+        if 0.08 <= u <= 0.92 and 0.72 <= v <= 0.92: return True       # ground level block
+        if 0.40 <= u <= 0.92 and 0.50 <= v <= 0.72: return True       # upper level
+        if 0.40 <= u <= 0.92 and 0.48 <= v < 0.50: return False
+        # double arrow (up / down) over the left
+        if 0.17 <= u <= 0.27 and 0.20 <= v <= 0.60: return True       # shaft
+        t = abs(u - 0.22)
+        if 0.08 <= v <= 0.24 and t <= (v - 0.08) * 0.9: return True   # head up
+        if 0.56 <= v <= 0.68 and t <= (0.68 - v) * 1.1: return True   # head down
+        return False
+    img = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            c = sum(inside(x * ss + i + 0.5, y * ss + j + 0.5) for i in range(ss) for j in range(ss))
+            row.append(round(255 * c / (ss * ss)))
+        img.append(row)
+    return img
+
+
 def add_texture(bntx):
     arc = bntx_write.read(bntx)
     tmpl = [t for t in arc['textures'] if t['name'] == TEMPLATE][0]
@@ -74,6 +104,9 @@ def add_texture(bntx):
     region = bytearray(len(tmpl['data']))
     swz.swizzle_into(region, linear, 32, 32, 8, info['bh'])
     arc['textures'].append(dict(name=TEXTURE, brti=tmpl['brti'], data=bytes(region), align=tmpl['align']))
+    region2 = bytearray(len(tmpl['data']))
+    swz.swizzle_into(region2, bc4.encode(terraform_icon(128)), 32, 32, 8, info['bh'])
+    arc['textures'].append(dict(name=TEXTURE2, brti=tmpl['brti'], data=bytes(region2), align=tmpl['align']))
     return bntx_write.write(arc)
 
 
@@ -141,6 +174,60 @@ def patch_layout(body):
     return bytes(body)
 
 
+def patch_layout_btm(body):
+    """The D-pad down slot: second texture name, its icons use it, slots visible by default."""
+    body = bytearray(body)
+    (p, sz), = [(p, sz) for t, p, sz in sections(body) if t == b'txl1']
+    n = struct.unpack_from('<H', body, p + 8)[0]
+    base = p + 0xc
+    offs = [struct.unpack_from('<I', body, base + 4 * i)[0] for i in range(n)]
+    names = [bytes(body[base + o:]).split(b'\0')[0] for o in offs]
+    assert TEXTURE2.encode() not in names
+    names.append(TEXTURE2.encode())
+    tex_index = len(names) - 1
+    table = bytearray(); strings = bytearray()
+    for nm in names:
+        table += struct.pack('<I', 4 * len(names) + len(strings))
+        strings += nm + b'\0'
+    sec = bytearray(b'txl1' + b'\0' * 4) + struct.pack('<HH', len(names), 0) + table + strings
+    sec += b'\0' * (-len(sec) % 4)
+    struct.pack_into('<I', sec, 4, len(sec))
+    body[p:p + sz] = sec
+    (p, sz), = [(p, sz) for t, p, sz in sections(body) if t == b'mat1']
+    n = struct.unpack_from('<H', body, p + 8)[0]
+    done = set()
+    for i in range(n):
+        o = p + struct.unpack_from('<I', body, p + 0xc + 4 * i)[0]
+        mname = bytes(body[o:o + 0x1c]).split(b'\0')[0].decode()
+        if mname in [m for _s, m in BTM_SLOTS]:
+            struct.pack_into('<H', body, o + 0x2c, tex_index); done.add(mname)
+    assert done == {m for _s, m in BTM_SLOTS}, done
+    seen = set()
+    for t, p, sz in sections(body):
+        if t != b'pan1': continue
+        name = bytes(body[p + 0xc:p + 0x24]).split(b'\0')[0].decode()
+        if name in [sl for sl, _m in BTM_SLOTS]: body[p + 8] |= 1; seen.add(name)
+    assert len(seen) == len(BTM_SLOTS), seen
+    struct.pack_into('<I', body, 0xc, len(body))
+    return bytes(body)
+
+
+def patch_key_btm(data):
+    a = bflan.read(data)
+    pai = [s for mg, s in a['sections'] if mg == b'pai1'][0]
+    assert TEXTURE2 not in pai['textures']
+    pai['textures'].append(TEXTURE2)
+    ti = len(pai['textures']) - 1
+    done = set()
+    for e in pai['entries']:
+        if e['name'] in [sl for sl, _m in BTM_SLOTS] and e['tags'][0]['tag'] == 'FLVI':
+            e['tags'][0]['infos'][0]['keys'] = [(0.0, 1), (1.0, 1)]; done.add(e['name'])
+        if e['name'] in [m for _s, m in BTM_SLOTS] and e['kind'] == 1 and e['tags'][0]['tag'] == 'FLTP':
+            e['tags'][0]['infos'][0]['keys'] = [(0.0, ti)] + list(e['tags'][0]['infos'][0]['keys']); done.add(e['name'])
+    assert len(done) == 2 * len(BTM_SLOTS), done
+    return bflan.write(a)
+
+
 # ---------------------------------------------------------------- animation
 def patch_key_left(data):
     a = bflan.read(data)
@@ -167,8 +254,9 @@ def build(romfs, out, sarc_files, sarc_rebuild):
     (arc_name, arc), = list(sarc_files(d))
     inner = dict(sarc_files(arc))
     new_arc = sarc_rebuild(arc, {
-        'blyt/%s.bflyt' % LAYOUT: patch_layout(inner['blyt/%s.bflyt' % LAYOUT]),
+        'blyt/%s.bflyt' % LAYOUT: patch_layout_btm(patch_layout(inner['blyt/%s.bflyt' % LAYOUT])),
         'anim/%s_KeyLeft.bflan' % LAYOUT: patch_key_left(inner['anim/%s_KeyLeft.bflan' % LAYOUT]),
+        'anim/%s_KeyBtm.bflan' % LAYOUT: patch_key_btm(inner['anim/%s_KeyBtm.bflan' % LAYOUT]),
         'timg/__Combined.bntx': add_texture(inner['timg/__Combined.bntx']),
     })
     whole = sarc_rebuild(d, {arc_name: new_arc})

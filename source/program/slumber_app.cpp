@@ -90,6 +90,9 @@ namespace sl::app {
         void (*CmdSetCopyRowStride)(void*, ptrdiff_t);
         void (*CmdCopyBufferToTexture)(void*, u64, const void*, const void*, const NvnCopyRegion*, int);
         void (*QueueSubmitCommands)(void*, int, const u64*);
+        void (*CmdCopyTextureToBuffer)(void*, const void*, const void*, const NvnCopyRegion*, u64, int);
+        void (*QueueFinish)(void*);
+        void (*PoolInvalidateMappedRange)(const void*, ptrdiff_t, size_t);
     } P;
     static bool s_ProcsLoaded = false;
 
@@ -121,6 +124,9 @@ namespace sl::app {
         get(P.CmdSetCopyRowStride, "nvnCommandBufferSetCopyRowStride");
         get(P.CmdCopyBufferToTexture, "nvnCommandBufferCopyBufferToTexture");
         get(P.QueueSubmitCommands, "nvnQueueSubmitCommands");
+        get(P.CmdCopyTextureToBuffer, "nvnCommandBufferCopyTextureToBuffer");
+        get(P.QueueFinish, "nvnQueueFinish");
+        get(P.PoolInvalidateMappedRange, "nvnMemoryPoolInvalidateMappedRange");
         s_ProcsLoaded = ok;
         return ok;
     }
@@ -1115,6 +1121,168 @@ namespace sl::app {
         s_IconShown = frame;
     }
 
+    /* ---- toast: "Terraforming  ON" at the top of the picture, fading in and out ----
+       Still no shaders, so the fade is mixed on the CPU: the picture under the note is copied out of
+       the window texture, the queue is finished (one wait per frame while the note shows, ~1.7 s),
+       the note is blended over it with the fade's alpha and copied back in. */
+    constexpr int ToastH = 50, ToastTop = 34;
+    constexpr size_t ToastBytes = 0x40000;   /* window pixels under the note (max ~560 x 75 x 4) */
+    constexpr float ToastIn = 0.14f, ToastHold = 1.1f, ToastOut = 0.5f;
+    static std::atomic<u64> s_ToastAt{0};
+    static std::atomic<u32> s_ToastSeq{0};
+    static char s_ToastText[32];
+    static int s_ToastSwitch = 0, s_ToastIcon = 0;
+    static int s_ToastReady = 0;              /* 0 not tried, 1 ready, -1 failed */
+    static NvnObject s_ToastPool;
+    static u32* s_ToastUnder = nullptr;       /* mapped pool: the window's pixels, rows as in the texture */
+    static u64 s_ToastAddr = 0;
+    static u32* s_ToastFg = nullptr;          /* the note, top row first */
+    static u8* s_ToastCov = nullptr;          /* its rounded outline coverage */
+    static u32 s_ToastDrawn = ~0u;
+    static float s_ToastScale = 0; static bool s_ToastBgr = false;
+    static int s_ToastW = 0, s_ToastHpx = 0;
+
+    void Toast(const char* text, int on, int icon) {
+        s_ToastIcon = icon;
+        size_t n = 0;
+        for (; text[n] && n + 1 < sizeof(s_ToastText); n++) s_ToastText[n] = text[n];
+        s_ToastText[n] = 0;
+        s_ToastSwitch = on;
+        s_ToastSeq.fetch_add(1, std::memory_order_release);
+        u64 t = Ticks();
+        s_ToastAt.store(t ? t : 1, std::memory_order_release);
+    }
+
+    static bool InitToast() {
+        if (s_ToastReady) return s_ToastReady > 0;
+        if (!LoadProcs() || !InitCmd()) return false;
+        s_ToastReady = -1;
+        u8* mem = static_cast<u8*>(s_Alloc(0x1000, ToastBytes));
+        s_ToastFg = static_cast<u32*>(s_Alloc(0x10, ToastBytes));
+        s_ToastCov = static_cast<u8*>(s_Alloc(0x10, ToastBytes / 4));
+        if (!mem || !s_ToastFg || !s_ToastCov) { Log("app: out of memory for the toast"); return false; }
+        if (!InitPool(s_ToastPool, mem, ToastBytes, PoolCpuCached | PoolGpuUncached) &&
+            !InitPool(s_ToastPool, mem, ToastBytes, PoolCpuCached | PoolGpuCached)) {
+            Log("app: could not create the toast pool");
+            return false;
+        }
+        s_ToastUnder = reinterpret_cast<u32*>(P.PoolMap(&s_ToastPool));
+        s_ToastAddr = P.PoolGetBufferAddress(&s_ToastPool);
+        if (!s_ToastUnder || !s_ToastAddr) return false;
+        s_ToastReady = 1;
+        Log("app: toast ready");
+        return true;
+    }
+
+    /* Draws the note into s_ToastFg / s_ToastCov with the panel's drawing code (its globals borrowed). */
+    static void DrawToast(float scale, bool bgr) {
+        u32* canvas = s_Canvas; int pw = s_PixW, ph = s_PixH; float sc = s_Scale; bool fl = s_Flip, bg = s_Bgr;
+        const Fonts* f = s_F; int c0 = s_ClipY0, c1 = s_ClipY1, x0 = s_ClipX0, x1 = s_ClipX1;
+        s_Scale = scale; s_Bgr = bgr; s_Flip = false; s_F = scale > 1.0f ? &k_Fonts2 : &k_Fonts1;
+        int sw = U(60), shh = U(28), pad = U(22);
+        if (s_ToastSwitch < 0) sw = 0;
+        int iw = s_ToastIcon ? U(34) : 0;
+        int w = pad + iw + TextWidth(s_F->body, s_ToastText) + (sw ? U(16) + sw + U(12) : pad), h = U(ToastH);
+        if ((size_t)w * h * 4 > ToastBytes) w = (int)(ToastBytes / 4 / h);
+        s_Canvas = s_ToastFg; s_PixW = w; s_PixH = h;
+        s_ClipY0 = 0; s_ClipY1 = h; s_ClipX0 = 0; s_ClipX1 = w;
+        FillRect(0, 0, w, h, ColBg);
+        if (s_ToastIcon) {
+            /* small tool icons, drawn like the editor's flat icons */
+            constexpr Rgb Cliff = { 126, 190, 92 }, CliffSide = { 176, 128, 82 }, Water = { 74, 156, 224 }, Foam = { 255, 255, 255 };
+            int x0 = pad - U(4), y0 = (h - U(26)) / 2, S = U(26);
+            if (s_ToastIcon == 1) {   /* two-step cliff */
+                FillRect(x0, y0 + S * 11 / 26, S * 12 / 26, S * 15 / 26, CliffSide);
+                FillRect(x0 + S * 12 / 26, y0 + S * 4 / 26, S * 14 / 26, S * 22 / 26, CliffSide);
+                FillRect(x0, y0 + S * 8 / 26, S * 12 / 26, S * 4 / 26, Cliff);
+                FillRect(x0 + S * 12 / 26, y0, S * 14 / 26, S * 5 / 26, Cliff);
+            } else if (s_ToastIcon == 2) {   /* water drop over a pond */
+                FillRound(x0 + S / 4, y0 + S / 4, S / 2, S / 2, S / 4, Water);
+                for (int k = 0; k < S / 4; k++) FillRect(x0 + S / 2 - k / 2, y0 + k, k + 1, 1, Water);
+                FillRound(x0, y0 + S * 20 / 26, S, S * 6 / 26, S * 3 / 26, Water);
+            } else {   /* waterfall: cliff with water down its face */
+                FillRect(x0, y0, S, S * 5 / 26, Cliff);
+                FillRect(x0, y0 + S * 5 / 26, S, S * 16 / 26, CliffSide);
+                FillRect(x0 + S * 8 / 26, y0 + S * 2 / 26, S * 10 / 26, S * 20 / 26, Water);
+                FillRound(x0 + S * 3 / 26, y0 + S * 19 / 26, S * 20 / 26, S * 7 / 26, S * 3 / 26, Foam);
+            }
+        }
+        DrawText(s_F->body, pad + iw, (h + s_F->body->ascent * 7 / 10) / 2, s_ToastText, ColText);
+        int sx = w - U(12) - sw, sy = (h - shh) / 2;
+        if (sw) FillRound(sx, sy, sw, shh, shh / 2, s_ToastSwitch ? ColOn : ColOff);
+        if (sw) DrawText(s_F->small, sx + sw / 2, sy + (shh + s_F->small->ascent * 7 / 10) / 2, s_ToastSwitch ? "ON" : "OFF",
+                 s_ToastSwitch ? ColWhite : ColOffText, 0, 1);
+        float r = h / 2.0f;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                float cx = x + 0.5f, cy = y + 0.5f;
+                float dx = cx < r ? r - cx : cx > w - r ? cx - (w - r) : 0.0f;
+                float dy = cy - r;
+                float cov = r - sqrtf(dx * dx + dy * dy) + 0.5f;
+                if (dx == 0.0f) cov = 1.0f;
+                s_ToastCov[y * w + x] = cov >= 1 ? 255 : cov <= 0 ? 0 : (u8)(cov * 255);
+            }
+        s_ToastW = w; s_ToastHpx = h;
+        s_Canvas = canvas; s_PixW = pw; s_PixH = ph; s_Scale = sc; s_Flip = fl; s_Bgr = bg; s_F = f;
+        s_ClipY0 = c0; s_ClipY1 = c1; s_ClipX0 = x0; s_ClipX1 = x1;
+    }
+
+    static void ToastFrame(void* queue, int index) {
+        u64 at = s_ToastAt.load(std::memory_order_acquire);
+        if (!at) return;
+        float t = (float)(Ticks() - at) / (float)TickFreq();
+        if (t > ToastIn + ToastHold + ToastOut) {
+            u64 expect = at;
+            s_ToastAt.compare_exchange_strong(expect, 0);
+            return;
+        }
+        float a = t < ToastIn ? t / ToastIn : t < ToastIn + ToastHold ? 1.0f : 1.0f - (t - ToastIn - ToastHold) / ToastOut;
+        a = a < 0 ? 0 : a > 1 ? 1 : a;
+        a = a * a * (3 - 2 * a);
+        if (!InitToast()) return;
+        if (index < 0 || index >= s_TextureCount || !s_Textures[index]) return;
+        void* tex = s_Textures[index];
+        int tw = P.TextureGetWidth(tex), th = P.TextureGetHeight(tex);
+        bool bgr = false;
+        if (!FormatOk(P.TextureGetFormat(tex), &bgr)) return;
+        int cx = 0, cy = 0, cw = tw, ch = th;
+        if (s_Crop[2] > 0 && s_Crop[3] > 0 && s_Crop[0] >= 0 && s_Crop[1] >= 0 &&
+            s_Crop[0] + s_Crop[2] <= tw && s_Crop[1] + s_Crop[3] <= th) {
+            cx = s_Crop[0]; cy = s_Crop[1]; cw = s_Crop[2]; ch = s_Crop[3];
+        }
+        float scale = ch >= 900 ? MaxScale : 1.0f;
+        bool flip = s_FlipOverride >= 0 ? s_FlipOverride == 1 : s_OriginMode != OriginUpperLeft;
+        u32 seq = s_ToastSeq.load(std::memory_order_acquire);
+        if (seq != s_ToastDrawn || scale != s_ToastScale || bgr != s_ToastBgr) {
+            s_ToastDrawn = seq; s_ToastScale = scale; s_ToastBgr = bgr;
+            DrawToast(scale, bgr);
+        }
+        int w = s_ToastW, h = s_ToastHpx;
+        float fs = scale;
+        int top = (int)(ToastTop * fs + 0.5f);
+        if (w > cw || h + top > ch) return;
+        int dx = cx + (cw - w) / 2, dy = flip ? cy + ch - top - h : cy + top;
+        NvnCopyRegion reg = { dx, dy, 0, w, h, 1 };
+        CmdBegin();
+        P.CmdSetCopyRowStride(&s_Cmd, (ptrdiff_t)w * 4);
+        P.CmdCopyTextureToBuffer(&s_Cmd, tex, nullptr, &reg, s_ToastAddr, 0);
+        CmdSubmit(queue);
+        P.QueueFinish(queue);
+        P.PoolInvalidateMappedRange(&s_ToastPool, 0, (size_t)w * h * 4);
+        u32 alpha = (u32)(a * 245.0f);
+        for (int r = 0; r < h; r++) {
+            int vr = flip ? h - 1 - r : r;
+            u32* under = s_ToastUnder + (size_t)r * w;
+            const u32* fg = s_ToastFg + (size_t)vr * w;
+            const u8* cov = s_ToastCov + (size_t)vr * w;
+            for (int x = 0; x < w; x++) Blend(&under[x], fg[x], cov[x] * alpha / 255);
+        }
+        P.PoolFlushMappedRange(&s_ToastPool, 0, (size_t)w * h * 4);
+        CmdBegin();
+        P.CmdSetCopyRowStride(&s_Cmd, (ptrdiff_t)w * 4);
+        P.CmdCopyBufferToTexture(&s_Cmd, s_ToastAddr, tex, nullptr, &reg, 0);
+    }
+
     static void Present(void* queue, void* window, int index) {
         if (s_Presents.fetch_add(1) == 0 && s_TextureCount > 0 && LoadProcs()) {
             void* t = s_Textures[0];
@@ -1124,6 +1292,7 @@ namespace sl::app {
         }
         if (s_State.load(std::memory_order_acquire) != State::Closed) Frame(index);
         if (s_IconAnimate && s_IconTex.load(std::memory_order_relaxed)) IconTick();
+        if (s_ToastAt.load(std::memory_order_acquire) && !s_Broken) ToastFrame(queue, index);
         CmdSubmit(queue);
         s_RealPresent(queue, window, index);
     }
