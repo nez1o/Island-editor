@@ -3575,8 +3575,9 @@ namespace sl {
     bool s_TfApplying = false;
     /* fallback spots to pretend to stand at when the picked side is refused (live-tunable: a land tile in
        a river only takes "standing on it", which digs late) */
-    float s_TfTry[8][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 }, { 0, -5.5f }, { 0, 5.5f }, { -5.5f, 0 }, { 5.5f, 0 } };   /* just over the edge: instant (sai); 3 inside the tile dug late */
+    float s_TfTry[8][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 }, { 0, -3 }, { 0, 3 }, { -3, 0 }, { 3, 0 } };   /* on the tile itself (just over the edge, or 12 lower, is refused) */
     float s_TfTryDy = 0.0f, s_TfPlayerDy = 0.0f;
+    bool s_TfFallbackUsed = false, s_TfPrepOn = true;   /* live-tunable */
     bool s_TfInstant = true;   /* live-tunable */
     struct TfTest { std::atomic<int> pending{0}; float dx = 0, dz = 0; int apply = 0; int wait = -1; u8* blk = nullptr; int kind = 1; float py = -1; };
     static TfTest s_Tf;
@@ -3613,7 +3614,7 @@ namespace sl {
     /* Island editor terraforming (sai): ZL / ZR on a spot without a bridge / incline = cliff / water at
        the cursor tile. The check runs as if the player stood one tile north of it; the build follows
        20 frames later (straight after the check it did nothing: the real tool waits for its swing). */
-    struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; bool down = false; int corner = 0; int wait = -1; int steps = 0; u8* blk = nullptr; Vec3f at{}; };
+    struct EditTf { std::atomic<int> pending{0}; float x = 0, z = 0; bool water = false; bool down = false; int corner = 0; int wait = -1; int steps = 0; int prep = 0; u8* blk = nullptr; Vec3f at{}; };
     static EditTf s_ETf;
     float s_TfPuff = 0.7f;   /* puff size, live-tunable */
     int s_TfWaterSteps = 5;   /* water applies (3 left an island tile in a river undug until pressed again) */
@@ -3679,6 +3680,15 @@ namespace sl {
     }
     static void EditTerraformTick() {
         if (s_ETf.wait > 0 && --s_ETf.wait == 0 && s_ETf.blk) {
+            if (s_ETf.prep > 0) {
+                /* "standing on the tile" checks: run the game's prepare step first, like the editor's own
+                   road step does (blk +284 = 2, 0x1292d64: 3 = not yet, 1 = ready, 2 = no) */
+                *reinterpret_cast<u32*>(s_ETf.blk + 284) = 2;
+                u32 pr = reinterpret_cast<u32 (*)(u8*)>(Main(0x1292d64))(s_ETf.blk + 0x1c0);
+                if (pr == 3 && --s_ETf.prep > 0) { s_ETf.wait = 1; return; }
+                Log("editor terraform: prepare -> %u (%d frames left)", pr, s_ETf.prep);
+                s_ETf.prep = 0;
+            }
             TfApply(s_ETf.blk);
             if (s_ETf.steps == 0) {
                 /* a tiny cloud and a soft sound of its own per tool (the editor cursor's own sounds: a
@@ -3706,6 +3716,7 @@ namespace sl {
         u32 r = TfPrepare(blk, tx, tz, s_ETf.water, s_ETf.down, s_ETf.corner);
         if (r == 2) return;
         s_ETf.blk = blk; s_ETf.at = { tx, ht, tz }; s_ETf.wait = s_TfFirstWait; s_ETf.steps = 0;
+        s_ETf.prep = s_TfFallbackUsed && s_TfPrepOn ? 60 : 0;
     }
     /* Runs the land-making check for a tile with the player pretended next to it (picked by height:
        same level to raise / dig, one lower to lower / fill); 2 = refused. */
@@ -3737,6 +3748,7 @@ namespace sl {
         u32 r = TfCheck(blk, tx, tz, y, px, pz, water);
         Log("editor terraform: %s%s%s at %d %d (tile y %d, from %d %d y %d) -> %u", corner ? "corner " : "", down ? "lower " : "", water ? "water" : "cliff",
             (int)tx, (int)tz, (int)ht, (int)px, (int)pz, (int)py, r);
+        s_TfFallbackUsed = false;
         if (r == 2) {
             /* refused from there (e.g. a land tile with water all round: no neighbour to stand on):
                try the other sides, then standing on the tile itself */
@@ -3746,6 +3758,7 @@ namespace sl {
                 s_TfPlayerDy = s_TfTryDy;
                 r = TfCheck(blk, tx, tz, y, px, pz, water);
                 s_TfPlayerDy = 0.0f;
+                s_TfFallbackUsed = r != 2;
                 if (r != 2) Log("editor terraform: ok standing at %.1f %.1f (dy %.1f) -> %u", (double)px, (double)pz, (double)s_TfTryDy, r);
             }
         }
@@ -4491,7 +4504,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.79-etf28 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.79-etf29 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
