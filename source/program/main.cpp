@@ -1353,6 +1353,7 @@ namespace sl {
     /* Path mode tools (sai): D-pad down in the editor's path mode switches what A lays / erases:
        0 path (the game's own), 1 cliff, 2 water, 3 waterfall. Editor state +0x3c0 = 0x13 in path mode. */
     int s_PathTool = 0;
+    int s_TfReleaseMs = 70, s_TfRepeatMs = 120;   /* A counts as released after this; same-tile re-press guard (live-tunable; 600 made quick re-presses wait a second, sai) */
     [[maybe_unused]] static bool RoadMode() {
         return LiveLayout(s_EditLayout) && *reinterpret_cast<const u32*>(s_EditLayout + 0x3c0) == 0x13;
     }
@@ -1406,7 +1407,7 @@ namespace sl {
                 static u32 s_Done[512];
                 static s64 s_StrokeEnd = 0;
                 static int s_EndTx = -1, s_EndTz = -1;
-                bool aHeld = now - s_Seen[0] < MsTicks(150);
+                bool aHeld = now - s_Seen[0] < MsTicks(s_TfReleaseMs);
                 if (!aHeld) {
                     if (s_Stroke) { s_Stroke = false; s_StrokeEnd = now; s_EndTx = s_LastTx; s_EndTz = s_LastTz; }
                 } else if (LiveLayout(s_EditLayout)) {
@@ -1422,7 +1423,7 @@ namespace sl {
                     };
                     if (!s_Stroke) {
                         /* a late controller read of the same press must not start a second stroke */
-                        if (ix == s_EndTx && iz == s_EndTz && now - s_StrokeEnd < MsTicks(600)) { /* skip */ }
+                        if (ix == s_EndTx && iz == s_EndTz && now - s_StrokeEnd < MsTicks(s_TfRepeatMs)) { /* skip */ }
                         else {
                             s_Stroke = true; s_DoneN = 0;
                             s_Erase = TerraEraseAt(ix * 10.0f + 5.0f, iz * 10.0f + 5.0f, s_Tool >= 2);
@@ -3628,7 +3629,7 @@ namespace sl {
         /* the same press can arrive through more than one controller read: drop a repeat within 250 ms */
         static s64 s_LastAt = 0; static TfJob s_Last{};
         s64 now = NowTick();
-        if (now - s_LastAt < MsTicks(250) && s_Last.x == x && s_Last.z == z && s_Last.water == water && s_Last.down == down &&
+        if (now - s_LastAt < MsTicks(s_TfRepeatMs) && s_Last.x == x && s_Last.z == z && s_Last.water == water && s_Last.down == down &&
             s_Last.corner == corner) return;
         s_LastAt = now; s_Last = { x, z, water, down, corner };
         int t = s_TfJobTail.load();
@@ -4504,7 +4505,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.79-etf29 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.79-etf30 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
