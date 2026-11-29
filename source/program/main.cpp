@@ -3620,7 +3620,7 @@ namespace sl {
     float s_TfPuff = 0.7f;   /* puff size, live-tunable */
     int s_TfWaterSteps = 3;   /* water applies (3 left an island tile in a river undug until pressed again) */
     void PlayEditFxScaled(const char* effect, const char* sound, const Vec3f& at, float scale);
-    int s_TfFirstWait = 2, s_TfStepWait = 1, s_TfFirstWaitWater = 1;   /* cliffs need 2 (1 left see-through cliffs, sai) */   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
+    int s_TfFirstWait = 2, s_TfStepWait = 1, s_TfFirstWaitWater = 1, s_TfFallFirst = 2, s_TfFallStep = 3;   /* cliffs need 2 (1 left see-through cliffs, sai) */   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
     struct TfJob { float x, z; bool water, down; int corner; };
     static TfJob s_TfJobs[32];
@@ -3652,8 +3652,10 @@ namespace sl {
             float h = GroundAt(tx + k_N[k][0], tz + k_N[k][1]);
             if (h <= ht - LevelHeight + 1.0f && h >= ht - LevelHeight - 1.0f) {
                 Log("editor terraform: waterfall from %d %d down to %d %d", (int)tx, (int)tz, (int)(tx + k_N[k][0]), (int)(tz + k_N[k][1]));
-                EditTerraformQueue(tx + k_N[k][0], tz + k_N[k][1], true, false);
-                EditTerraformQueue(tx, tz, true, false);
+                /* corner 2 = waterfall timing: the old 2 / 3 frame steps (with the fast ones the top
+                   dig took the whole cliff down to the river) */
+                EditTerraformQueue(tx + k_N[k][0], tz + k_N[k][1], true, false, 2);
+                EditTerraformQueue(tx, tz, true, false, 2);
                 return;
             }
         }
@@ -3705,8 +3707,9 @@ namespace sl {
             /* water: the water tool calls "do it" several times (0x2394914 / 0x2394cec / 0x2394e70);
                one call left a dug tile without water */
             if (s_ETf.water && ++s_ETf.steps < s_TfWaterSteps) {
-                if (s_TfStepWait <= 0) continue;   /* 0: the next apply straight away, same frame */
-                s_ETf.wait = s_TfStepWait;
+                int step = s_ETf.corner == 2 ? s_TfFallStep : s_TfStepWait;
+                if (step <= 0) continue;   /* 0: the next apply straight away, same frame */
+                s_ETf.wait = step;
             } else { s_ETf.wait = -1; s_ETf.steps = 0; }
             break;
           }
@@ -3723,7 +3726,7 @@ namespace sl {
         float ht = GroundAt(tx, tz);
         u32 r = TfPrepare(blk, tx, tz, s_ETf.water, s_ETf.down, s_ETf.corner);
         if (r == 2) return;
-        int first = s_ETf.water ? s_TfFirstWaitWater : s_TfFirstWait;
+        int first = s_ETf.corner == 2 ? s_TfFallFirst : s_ETf.water ? s_TfFirstWaitWater : s_TfFirstWait;
         s_ETf.blk = blk; s_ETf.at = { tx, ht, tz }; s_ETf.wait = first > 0 ? first : 1; s_ETf.steps = 0;
         s_ETf.prep = s_TfFallbackUsed && s_TfPrepOn ? 60 : 0;
         if (first > 0) return;   /* 0: apply in this same frame (next pass) */
@@ -3745,7 +3748,7 @@ namespace sl {
            at it from the side diagonally) */
         static const float k_N[4][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 } };
         static const float k_D[4][2] = { { -10, -10 }, { 10, -10 }, { -10, 10 }, { 10, 10 } };
-        const float (*nb)[2] = corner ? k_D : k_N;
+        const float (*nb)[2] = corner == 1 ? k_D : k_N;
         int pick = -1; float best = 1e9f, py = ht;
         for (int k = 0; k < 4; k++) {
             float h = ground(tx + nb[k][0], tz + nb[k][1]);
@@ -3757,7 +3760,7 @@ namespace sl {
         float px = tx + nb[pick][0], pz = tz + nb[pick][1];
         float y = down ? py : ht;
         u32 r = TfCheck(blk, tx, tz, y, px, pz, water);
-        Log("editor terraform: %s%s%s at %d %d (tile y %d, from %d %d y %d) -> %u", corner ? "corner " : "", down ? "lower " : "", water ? "water" : "cliff",
+        Log("editor terraform: %s%s%s at %d %d (tile y %d, from %d %d y %d) -> %u", corner == 1 ? "corner " : corner == 2 ? "fall " : "", down ? "lower " : "", water ? "water" : "cliff",
             (int)tx, (int)tz, (int)ht, (int)px, (int)pz, (int)py, r);
         s_TfFallbackUsed = false;
         if (r == 2) {
@@ -4519,7 +4522,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.80-etf32 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.80-etf33 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
