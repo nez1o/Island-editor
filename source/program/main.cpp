@@ -3620,7 +3620,7 @@ namespace sl {
     float s_TfPuff = 0.7f;   /* puff size, live-tunable */
     int s_TfWaterSteps = 3;   /* water applies (3 left an island tile in a river undug until pressed again) */
     void PlayEditFxScaled(const char* effect, const char* sound, const Vec3f& at, float scale);
-    int s_TfFirstWait = 2, s_TfStepWait = 1, s_TfFirstWaitWater = 1, s_TfFallFirst = 2, s_TfFallStep = 3;   /* cliffs need 2 (1 left see-through cliffs, sai) */   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
+    int s_TfFirstWait = 2, s_TfStepWait = 1, s_TfFirstWaitWater = 1, s_TfFallFirst = 2, s_TfFallStep = 1;   /* tuned with sai */   /* cliffs need 2 (1 left see-through cliffs, sai) */   /* 1 / 1 often did nothing on the first press (sai) */   /* frames; live-tunable (sl::s_TfFirstWait / s_TfStepWait) */
     /* Jobs waiting for the one in progress (a waterfall is two). Pad thread writes, game thread reads. */
     struct TfJob { float x, z; bool water, down; int corner; };
     static TfJob s_TfJobs[32];
@@ -4534,7 +4534,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.80-etf36 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.80-etf37 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
