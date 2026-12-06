@@ -1,9 +1,9 @@
 -- Terraforming in the island editor (Island Editor's editor terraform mode): D-pad down switches it on and off. While
 -- it's on the game sees no buttons (the sticks still move the cursor and the camera), + picks the tool (cliffs,
 -- waterscaping, waterfall), A builds and Y takes away as paths are laid: hold and move to go on, each tile once a
--- stroke. Cliffs: A raises a tile a level and Y lowers it a level, kept within a level of the eight tiles around it
--- (each cliff piece is one level tall: a taller drop shows no wall), so higher cliffs are built as terraces, to level 4
--- with level-4 cliffs on; with the water tools A also takes away when its stroke starts on water (the original's way).
+-- stroke. Cliffs: A raises a tile a level and Y lowers it a level, stacking right on another cliff's edge too (a
+-- taller drop gets its lower walls from cliffs.luau), to level 4 with level-4 cliffs on; with the water tools A also
+-- takes away when its stroke starts on water (the original's way).
 -- Each tile gets the game's own land-making check (0x21e37a0 cliffs, 0x21e24dc water) as if the player stood beside
 -- it, then its apply (0x1293458) a frame or two later, as the tool's swing does; water is applied three times, as the
 -- water tool does. A cliff tile the tool can't change from beside it (a pit, level 4, a tile it said no to) changes at
@@ -140,18 +140,6 @@ return function(ed)
         return nil
     end
 
-    local NX = { 0, 1, 1, 1, 0, -1, -1, -1 }
-    local NZ = { -1, -1, 0, 1, 1, 1, 0, -1 }
-    local function fits(tx, tz, e, down) -- a level up (down) keeps level byte e + 1 (e - 1) within a level of all 8
-        for i = 1, 8 do
-            local n = elevation(tx + NX[i] * 10, tz + NZ[i] * 10)
-            if n >= 0 and (if down then n > e else n < e) then
-                return false
-            end
-        end
-        return true
-    end
-
     local function blocked(tx, tz) -- something on the tile, or a building, bridge or incline over it
         for _, c in CELLS do
             local ground, top = acnh.itemAt(vector.create(tx + c[1], 0, tz + c[2]))
@@ -182,11 +170,6 @@ return function(ed)
         end
         if not j.down and e >= top then
             note("Cliffs can't go any higher")
-            return false
-        end
-        if not fits(tx, tz, e, j.down) then
-            print(`island editor: no cliff change at ({tx}, {tz}) - more than a level from a tile beside it`)
-            note(if j.down then "Lower the cliffs beside it first" else "Raise the ground beside it first")
             return false
         end
         local stand = if j.direct or blk == 0 then nil else sideAt(tx, tz, if j.down then ht - LEVEL else ht)

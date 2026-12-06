@@ -7,7 +7,7 @@ Island Editor ported to Project Dodo, the PC recompilation of ACNH 3.0.3, as one
 - **Island Editor** (phone app): the outdoor editor on the main island, items anywhere, move houses and shops, place, turn, resize and remove bridges, inclines and shops.
   - D-pad left opens the build menu.
   - D-pad down turns terraforming on or off; + cycles Cliffs / Waterscaping / Waterfall.
-  - Each raise or lower can only differ by one level from the tiles beside it. Build higher by terracing.
+  - Cliffs: A raises a tile a level and Y lowers it (hold to paint). Cliffs stack right on each other's edges, up to level 4 with level-4 cliffs on; tall drops get full walls down to the ground.
 - **Rules**: trees, rugs, partitions, fences and terraforming anywhere, level 4, instant bridges, and the Slumber HUD.
 
 ## Install

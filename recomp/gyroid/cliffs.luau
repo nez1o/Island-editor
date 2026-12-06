@@ -3,8 +3,8 @@
 -- sits right on another's edge as a save editor stacks them. The change goes through the game's own instant terrain
 -- update: 0x11ee4e0 writes a 3 x 3 block of tiles (its centre, and the neighbours flagged in the byte after the tiles:
 -- 0x120ac20), then 0x11ee6e0 (cliff models), 0x11eeba8 and 0x11eed50 (collision).
--- Every terrain change also gets its raised tiles' missing walls (FixTerrainBlock).
--- Not ported: drawing extra wall pieces under stacks two or more levels tall (it runs per piece, per frame).
+-- Every terrain change also gets its raised tiles' missing walls (FixTerrainBlock), and a tile two or more levels
+-- above a neighbour gets a wall piece for each level under its own (CliffLowerPieces, below).
 --
 -- Terrain grid: in the main save at +0x116c50, tiles at grid[1] + grid[2], 112 x 96 tiles of 14 bytes, index x * 96 + z,
 -- tile x = world x / 10 - 16; a tile is { u16 model, u16 variation, u8 angle, ..., u8 elevation @+12 }.
@@ -261,8 +261,164 @@ return function(state)
         return true
     end
 
+    -- ---- Walls under stacked cliffs (Island Editor's CliffLowerPieces) ---------------------------------------------
+    -- Each cliff piece model is one level (15) tall, so a tile two or more levels above a neighbour leaves a see-through
+    -- band under its wall. The game adds every visible terrain piece with 0x146ab80(model manager, model, 3 x 4
+    -- transform, ...) on its render threads; a cliff piece of a tile that needs more gets one more piece per missing
+    -- level, each the piece that level's own lower neighbours call for (at level L only neighbours below L need a wall),
+    -- so it meets the cliffs beside it. Which tiles need them is worked out when the terrain changes (`walls`), so most
+    -- calls end at a lookup; the game's model for a piece kind is learnt from the cliffs it draws (any variation does).
+    -- A piece sits at its tile's middle, the cliff piece at exactly elevation * 15 (paths 0.05 higher), turned angle * 90.
+    local PLACE, LEVEL_H, MAX_EXTRA = 0x146ab80, 15, 3
+    local ROT_C, ROT_S = { 1, 0, -1, 0 }, { 0, 1, 0, -1 } -- cos, sin of angle * 90 degrees
+    local walls, wallCount = {}, 0 -- tile index (x * H + z) -> { kind, angle, level, kind, ... }
+    local pieceModels = {} -- piece kind -> the game's model
+    local wallsOn, tilesAt, learning = false, 0, false
+    local dirty = nil -- "all", or the changed blocks { x0, z0, x1, z1 } to work out again
+
+    local function wallsOf(t, x, z) -- the pieces under tile (x, z), or nil
+        local p = t + (x * H + z) * TILE
+        local h, kind = mem.read("u8", p + ELEV), mem.read("u16", p)
+        if h < 2 or kind == 0 or not CLIFF_MODELS[kind] then
+            return nil
+        end
+        local around = {}
+        for i = 1, 8 do
+            local nx, nz = x + NX[i], z + NZ[i]
+            around[i] = if nx < 0 or nz < 0 or nx >= W or nz >= H then 0 else mem.read("u8", t + (nx * H + nz) * TILE + ELEV)
+        end
+        local list = nil
+        for level = h - 1, math.max(1, h - MAX_EXTRA), -1 do
+            local mask = 0
+            for i = 1, 8 do
+                if around[i] < level then
+                    mask = bit32.bor(mask, bit32.lshift(1, i - 1))
+                end
+            end
+            if mask == 0 then
+                break -- nothing lower at this level, nor below
+            end
+            local pieceModel, angle = edgePiece(mask)
+            list = list or {}
+            table.insert(list, pieceModel)
+            table.insert(list, angle)
+            table.insert(list, level)
+        end
+        return list
+    end
+
+    local function workOut(t, x0, z0, x1, z1)
+        for x = math.max(0, x0), math.min(W - 1, x1) do
+            for z = math.max(0, z0), math.min(H - 1, z1) do
+                local i = x * H + z
+                local list = wallsOf(t, x, z)
+                if list and not walls[i] then
+                    wallCount += 1
+                elseif walls[i] and not list then
+                    wallCount -= 1
+                end
+                walls[i] = list
+            end
+        end
+    end
+
+    local function wallsTick()
+        local t = if editorMapStage() then terrainTiles() else nil
+        if not t then
+            wallsOn = false
+            if tilesAt ~= 0 then -- (left the island: its pieces' models may go)
+                tilesAt, walls, wallCount, pieceModels, dirty = 0, {}, 0, {}, nil
+            end
+            return
+        end
+        if t ~= tilesAt then
+            tilesAt, walls, wallCount, pieceModels, dirty = t, {}, 0, {}, "all"
+        end
+        if dirty == "all" then
+            workOut(t, 0, 0, W - 1, H - 1)
+        elseif dirty then
+            for _, b in dirty do
+                workOut(t, b[1] - 1, b[2] - 1, b[3] + 1, b[4] + 1) -- (a tile's walls hang on the tiles around it)
+            end
+        end
+        dirty = nil
+        learning = false
+        if wallCount > 0 then
+            for _, list in walls do
+                for k = 1, #list, 3 do
+                    if not pieceModels[list[k]] then
+                        learning = true
+                    end
+                end
+            end
+        end
+        wallsOn = wallCount > 0
+    end
+
+    game.hook(game.base + PLACE, "v(pppupupu)", function(original, mgr, model, xf, a3, a4, a5, a6, a7)
+        original(mgr, model, xf, a3, a4, a5, a6, a7)
+        if not wallsOn or type(xf) ~= "number" or xf == 0 or type(model) ~= "number" or model == 0 then
+            return
+        end
+        if not learning and mem.read("f32", xf + 28) < 2 * LEVEL_H - 0.1 then
+            return -- (most pieces: below level 2 nothing needs walls under it)
+        end
+        local x, z = mem.read("f32", xf + 12), mem.read("f32", xf + 44)
+        local gx, gz = math.floor(x / 10), math.floor(z / 10)
+        local fx, fz = x - gx * 10, z - gz * 10
+        if fx < 4.9 or fx > 5.1 or fz < 4.9 or fz > 5.1 then
+            return -- not at a tile's middle
+        end
+        gx -= 16
+        gz -= 16
+        if gx < 0 or gz < 0 or gx >= W or gz >= H then
+            return
+        end
+        local i = gx * H + gz
+        local list = walls[i]
+        if not list and not learning then
+            return
+        end
+        local p = tilesAt + i * TILE
+        local h = mem.read("u8", p + ELEV)
+        local dy = mem.read("f32", xf + 28) - h * LEVEL_H
+        if h < 1 or dy < -0.02 or dy > 0.02 then
+            return -- only the cliff layer
+        end
+        if learning then
+            local kind = mem.read("u16", p)
+            if kind ~= 0 and CLIFF_MODELS[kind] and not pieceModels[kind] then
+                pieceModels[kind] = model
+            end
+        end
+        if not list then
+            return
+        end
+        local buf = mem.temp(48)
+        for k = 1, #list, 3 do
+            local m = pieceModels[list[k]]
+            mem.copy(buf, xf, 48)
+            mem.write("f32", buf + 28, list[k + 2] * LEVEL_H + dy)
+            if m then
+                local a = list[k + 1] % 4 + 1
+                local c, s = ROT_C[a], ROT_S[a]
+                mem.write("f32", buf + 0, c)
+                mem.write("f32", buf + 4, 0)
+                mem.write("f32", buf + 8, s)
+                mem.write("f32", buf + 16, 0)
+                mem.write("f32", buf + 20, 1)
+                mem.write("f32", buf + 24, 0)
+                mem.write("f32", buf + 32, -s)
+                mem.write("f32", buf + 36, 0)
+                mem.write("f32", buf + 40, c)
+            end
+            original(mgr, m or model, buf, a3, a4, a5, a6, a7) -- (a piece not seen yet: the top one again)
+        end
+    end)
+
     game.onFrame(function()
         frame += 1
+        wallsTick()
         if not pending then
             return
         end
@@ -280,7 +436,16 @@ return function(state)
         if a ~= 0 and state.tfApplying then
             mem.write("u8", a + 36, 0) -- the island editor's terraforming: at once, no rise / sink animation
         end
-        if a ~= 0 and state.on("cliffStack") and editorMapStage() then
+        if a ~= 0 and dirty ~= "all" and editorMapStage() then -- (walls under stacks: this block again next frame)
+            local b = mem.read("u64", a + 24)
+            if type(b) == "number" and b ~= 0 then
+                local bx0, bx1 = mem.read("s16", b + 4) - 16, mem.read("s16", b + 8) - 16
+                local bz0, bz1 = mem.read("s16", b + 6) - 16, mem.read("s16", b + 10) - 16
+                dirty = dirty or {}
+                table.insert(dirty, { math.min(bx0, bx1), math.min(bz0, bz1), math.max(bx0, bx1), math.max(bz0, bz1) })
+            end
+        end
+        if a ~= 0 and (state.on("cliffStack") or state.tfApplying) and editorMapStage() then
             local b = mem.read("u64", a + 24)
             local t = terrainTiles()
             if b ~= 0 and t and mem.read("u32", a + 32) == 1 then
