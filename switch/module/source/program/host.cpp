@@ -89,13 +89,48 @@ void host_log(void*, const char* text) {
 struct FileEntry {
     uint64_t name, data, size, kind;  // name and data: from the table's start
 };
-enum FileKind : uint64_t { kModFile = 0, kLibrary = 1, kMod = 2 };
+enum FileKind : uint64_t { kModFile = 0, kLibrary = 1, kMod = 2, kResourceSize = 3 };  // 3: no data, size = the size
 
 extern "C" const uint64_t modkit_files[];  // the count, then FileEntry
 
 const FileEntry* entries() { return reinterpret_cast<const FileEntry*>(modkit_files + 1); }
 const char* name_of(const FileEntry& e) { return reinterpret_cast<const char*>(modkit_files) + e.name; }
 const char* data_of(const FileEntry& e) { return reinterpret_cast<const char*>(modkit_files) + e.data; }
+
+// ---- resource sizes ----------------------------------------------------------------------------------------------
+
+// The game makes a heap for each RomFS file it loads, of the size System/Resource/ResourceSizeTable.srsizetable has for
+// it (without an entry: its decompressed size and about 2 KB, enough for all but models), and shrinks it once loaded.
+// A mod's file can need more, and the table has only a few hundred bytes to spare (a bigger one crashes the boot): so
+// the table's lookup, bool(table, {s32 size; bool dlc}*, sead::SafeString* name) at main+3e3cad0 of 3.0.3, answers
+// what tools/pack.py measured for the mods' RomFS files, as the PC recomp's games/acnh/resource_sizes.cpp
+constexpr uint64_t kSizeLookup = 0x3e3cad0;
+constexpr uint64_t kSizeLookupHash = 0x22486e47ea62c6bb;  // FNV-1a of its first 25 instructions
+bool g_sizes_hooked = false;
+std::atomic<int> g_sizes_logged{0};
+
+struct SizeOut {
+    int32_t size;
+    bool dlc;
+};
+
+int64_t mod_resource_size(const char* name) {
+    for (uint64_t k = 0; k < modkit_files[0]; k++)
+        if (entries()[k].kind == kResourceSize && !std::strcmp(name_of(entries()[k]), name)) return int64_t(entries()[k].size);
+    return 0;
+}
+
+bool has_resource_sizes() {
+    for (uint64_t k = 0; k < modkit_files[0]; k++)
+        if (entries()[k].kind == kResourceSize) return true;
+    return false;
+}
+
+bool is_size_lookup(const uint32_t* code) {
+    uint64_t hash = 0xcbf29ce484222325;
+    for (int k = 0; k < 25; k++) hash = (hash ^ code[k]) * 0x100000001b3;
+    return hash == kSizeLookupHash;
+}
 
 // ---- memory ------------------------------------------------------------------------------------------------------
 
@@ -287,6 +322,9 @@ void start() {
     const struct mallinfo m = mallinfo();
     log("modkit: %d hooks; the heap has %zu KB in use, %zu KB taken of %zu KB", g_hook_count, size_t(m.uordblks) >> 10,
         size_t(m.arena) >> 10, exl::setting::HeapSize >> 10);
+    if (has_resource_sizes())
+        log(g_sizes_hooked ? "modkit: the mods' RomFS files get the resource sizes they need"
+                           : "modkit: the resource size lookup is not the known one: mods' bigger RomFS files may not load");
     load_presses();
 }
 
@@ -441,6 +479,22 @@ void frame() {
 
 }  // namespace
 
+// The resource size table's lookup (above, "resource sizes"): only ever raises what the game has
+HOOK_DEFINE_TRAMPOLINE(SizeLookup) {
+    static bool Callback(void* table, SizeOut* out, void* name) {
+        const bool found = Orig(table, out, name);
+        const char* text = *reinterpret_cast<const char* const*>(static_cast<char*>(name) + 8);  // sead::SafeString
+        if (!text || (!found && std::strncmp(text, "Model/", 6) != 0)) return found;
+        const int64_t size = mod_resource_size(text);
+        if (size == 0 || size > INT32_MAX || (found && size <= out->size)) return found;
+        if (g_sizes_logged.fetch_add(1, std::memory_order_relaxed) < 48)
+            log("modkit: resource size of %s: %d -> %ld", text, found ? out->size : -1, long(size));
+        if (!found) out->dlc = false;
+        out->size = int32_t(size);
+        return true;
+    }
+};
+
 HOOK_DEFINE_TRAMPOLINE(StyleSetHook) {
     static nn::hid::NpadStyleSet Callback(const unsigned int& id) {
         frame();
@@ -475,6 +529,11 @@ NPAD_HOOKS(NpadJoyDualState, 2)
 extern "C" void exl_main(void*, void*) {
     exl::hook::Initialize();
     MainHook::InstallAtFuncPtr(nnMain);
+    if (has_resource_sizes() &&
+        is_size_lookup(reinterpret_cast<const uint32_t*>(exl::util::modules::GetTargetStart() + kSizeLookup))) {
+        SizeLookup::InstallAtOffset(kSizeLookup);
+        g_sizes_hooked = true;
+    }
     StyleSetHook::InstallAtFuncPtr(nn::hid::GetNpadStyleSet);
     NPAD_INSTALL(NpadFullKeyState)
     NPAD_INSTALL(NpadHandheldState)

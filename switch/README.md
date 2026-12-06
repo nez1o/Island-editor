@@ -26,9 +26,6 @@ Needs devkitPro (devkitA64), Python 3, zig (for the compiler tool), a Project Do
    $L/Ast/src/*.cpp $L/Common/src/*.cpp $L/Bytecode/src/*.cpp` with `L=third_party/luau`.
 2. The mods and libraries to bytecode: `python tools/pack.py pack-gyroid.json` (writes `module/source/program/files.s`).
 3. `make` in `module/` (from a path without spaces). Out: `module/deploy/subsdk9` and `main.npdm`.
-4. The RomFS needs a resource size table on the Switch (a file bigger than its entry fails to load; the PC recomp
-   answers sizes itself): `python tools/make_rstb.py <Island Editor's ResourceSizeTable.srsizetable>
-   ../recomp/gyroid/romfs romfs/System/Resource/ResourceSizeTable.srsizetable`. The release zip has gyroid's RomFS and it.
 
 `tools/port_modkit.py` makes `module/source/modkit/modkit.cpp` from Project Dodo's `modkit/src/modkit.cpp` (no
 threads, files or exceptions on the Switch); run it again when the modkit changes.
@@ -38,6 +35,10 @@ threads, files or exceptions on the Switch); run it again when the modkit change
 - `source/program/host.cpp`: modkit's host. Guest addresses are the console's own; reading and writing checks the
   memory map; `game.call` and hooks go through `stubs.s` (1024 hook stubs, native calls with the vector registers).
   `onFrame` runs on the game's main thread, from its controller reads.
+- Resource sizes: the game makes a heap for each RomFS file of the size its ResourceSizeTable gives, and that table
+  has only a few hundred bytes to spare (a bigger one crashes the boot). So no table is shipped: `pack.py` measures
+  what each of a mod's RomFS files can need (Project Dodo's formula) and the module answers the table's lookup with
+  it, only ever raising the game's own size.
 - `source/program/libc.cpp`: what newlib needs (locks, clocks) without libnx.
 - Optional test presses: `sd:/modkit/input.txt` as the recomp's `NX_INPUT_SCRIPT` (`22:A:0.2;27:A:0.2`: seconds after
   the first controller read, a button, seconds held).

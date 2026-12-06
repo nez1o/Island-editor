@@ -10,6 +10,3 @@ tools/*.pdb
 # Luau's full source (only tools/luauc.exe needs it) and the hidden Eden test bed (keys, saves): never commit
 third_party/
 eden-test/
-
-# The resource size table (tools/make_rstb.py): game data, never commit
-romfs/
