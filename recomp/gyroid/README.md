@@ -1,0 +1,19 @@
+# Island Editor for Project Dodo (Luau)
+
+Island Editor ported to Project Dodo, the PC recompilation of ACNH 3.0.3, as one Luau mod (`gyroid`). It needs a Project Dodo build with Luau mods (Nycolazs/ProjectDodo#114).
+
+## What's in it
+- **Gyroid's menu** (phone app): the island switches, decorate any house, 1-bell bridges and inclines, unlock everything, weather.
+- **Island Editor** (phone app): the outdoor editor on the main island, items anywhere, move houses and shops, place, turn, resize and remove bridges, inclines and shops.
+  - D-pad left opens the build menu.
+  - D-pad down turns terraforming on or off; + cycles Cliffs / Waterscaping / Waterfall.
+  - Each raise or lower can only differ by one level from the tiles beside it. Build higher by terracing.
+- **Rules**: trees, rugs, partitions, fences and terraforming anywhere, level 4, instant bridges, and the Slumber HUD.
+
+## Install
+1. Copy `gyroid/` into the game folder's `mods/` folder.
+2. Add its `romfs/` folder (see below).
+3. In `config.ini`, under `[game]`, set `mods = gyroid`.
+
+## romfs
+The game files this mod uses (layouts, messages, icons and the Slumber HUD stage edit) aren't in git, like everywhere else in this repo. Copy `romfs/` from an installed copy of this mod, or build it from your own dump with the `tools/` scripts.

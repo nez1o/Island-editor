@@ -1,0 +1,934 @@
+-- Island editor (Island Editor's island_editor): Happy Home Paradise's outdoor editor on your island, from its own
+-- NookPhone app. The cursor goes over the whole island and the camera follows it; items go anywhere. Buildings are
+-- grabbed and moved like furniture and X on a house changes its exterior (buildings.luau); D-pad left opens the build
+-- menu, the game's exterior menu with Bridges / Inclines / Buildings tabs: placed at the cursor, X on a bridge or incline
+-- changes its look (homemenu.luau); Y removes
+-- a bridge, incline or extra shop, ZL / ZR turn and resize one you placed (structures.luau); D-pad down switches
+-- terraforming on (editterra.luau). B finishes and puts you where the cursor is. Needs Happy Home Paradise. ACNH 3.0.3.
+--
+-- This file: opening and closing, the cursor and the camera, the controller (the game's read of the controllers,
+-- 0x37ab1b0: what the editor's own presses use is hidden from the game), the editor cursor's effects and sounds, and
+-- `ed`, what the other files share.
+local acnh = require("@acnh")
+local ui = require("@acnh/ui")
+
+return function(state)
+    local STAGE_GOT, PLAY_MODE_GOT, HHP_PLAY_MODE, MAIN_FIELD = 0x4ab6298, 0x4ac3a80, 0xe820ff3d, 1
+    local MODE_GLOBAL = 0x54c04a0 -- the other play mode the editor's hover reads (+0x38)
+    local LAYOUT_VTABLE, CURSOR = 0x48a6a48, 0xa3c -- FtrEditLayout; its cursor (Vec3f), copied at the others
+    local CURSOR_COPIES = { 0xa30, 0xa3c, 0xa48, 0xf10 }
+    local PLAYER_POS, SAVED_POS, POS_REQUEST = 0x29a0, 0xba4, 0x4c8 -- player actor: position, saved one, request
+    local MIN_X, MIN_Z, MAX_X, MAX_Z = 10, 10, 1430, 1270 -- the edit area
+    local ISLAND_MIN_X, ISLAND_MIN_Z, ISLAND_MAX_X, ISLAND_MAX_Z = 160, 160, 1280, 1120
+    local UI_MGR, UI_REQUEST, EXTERIOR_EDIT = 0x55b6f18, 0x2df7b98, 0x6f -- (mgr, scene, { player index byte }, 0)
+    local MISC_PARAMS, STICK_RANGE, STICK_SPECIAL, SPEED = 0x13c9440, 0x160, 0x198, 1.25 -- cursor: 1.25x faster
+    local GROUND_HEIGHT = 0x15e026c -- (unused, pos*, out attr*, flags) -> y
+    -- the controllers: device +0x58, 9 blocks of 0xe98 (players 1-8, handheld), each 16 samples of 0x28 (+8 buttons,
+    -- +0x10 / +0x18 the sticks), the newest first
+    local NPAD_CALC, BLOCKS, BLOCK, SAMPLES, SAMPLE = 0x37ab1b0, 9, 0xe98, 16, 0x28
+    -- the editor's hover, each frame in cursor mode, and the lookup just before its building check
+    local HOVER, HOVER_PICK = 0x13cef20, 0x13cb958
+    local XLINK_SEARCH, XLINK_EMIT, XLINK_QUERY_GOT = 0x3af5ec0, 0x3af47b0, 0x4acadf8
+    local EDIT_KEYWORDS, EDIT_KEYWORD_COUNT = 0x4a4c328, 37
+    local ACTOR_MGR, DELETE, BODY_VT = 0x4b93e08, 0x5fb3d0, 0x499b1a0
+    local SAVE_ROOT, BUILDINGS_VIEW, LAND, FIELD_MGR = 0x5474040, 0x116cc0, 0x509d040, 0x5535578
+    local BUILDING_SPAWN, SPAWNER = 0x2975a38, 0x1e08 -- (spawner, record, index) -> body handle
+    local RECORD_VT_GOT, RECORD_VT2_GOT, BUILDING_KINDS_GOT = 0x4ac4608, 0x4ab2010, 0x4ab5008
+
+    local ed = { state = state }
+
+    local function ptr(at) -- (a value past 2^53 comes as a string: no address, 0)
+        local v = if at == 0 then 0 else mem.read("u64", at)
+        return if type(v) == "number" then v else 0
+    end
+
+    local function readVec(at)
+        return vector.create(mem.read("f32", at), mem.read("f32", at + 4), mem.read("f32", at + 8))
+    end
+
+    local function writeVec(at, v)
+        mem.write("f32", at, v.x)
+        mem.write("f32", at + 4, v.y)
+        mem.write("f32", at + 8, v.z)
+    end
+
+    ed.ptr, ed.readVec, ed.writeVec = ptr, readVec, writeVec
+
+    -- ---- where we are ------------------------------------------------------------------------------------------------
+
+    local swapped = nil -- play modes made Happy Home Paradise's for the editor's building check: { { at, value } }
+
+    local function stage() -- the main island, not Happy Home Paradise's own play
+        local s = ptr(game.base + STAGE_GOT)
+        if s == 0 or mem.read("s16", s) ~= MAIN_FIELD then
+            return false
+        end
+        if swapped then
+            return true
+        end
+        local mode = ptr(game.base + PLAY_MODE_GOT)
+        return mode == 0 or mem.read("u32", mode + 0x38) ~= HHP_PLAY_MODE
+    end
+
+    local function editorMap() -- switched on, on the main island
+        return state.on("islandEditor") and stage()
+    end
+
+    ed.stage, ed.map = stage, editorMap
+
+    function ed.playModeHash() -- the real one, also while swapped
+        local mode = ptr(game.base + PLAY_MODE_GOT)
+        if mode == 0 then
+            return 0
+        end
+        for _, s in swapped or {} do
+            if s[1] == mode + 0x38 then
+                return s[2]
+            end
+        end
+        return mem.read("u32", mode + 0x38)
+    end
+
+    -- what the controller's hook decides is done on the game's frame (the spawner, the screens, the sounds)
+    local laterQueue = {}
+    function ed.later(f)
+        table.insert(laterQueue, f)
+    end
+
+    local layout, player = 0, 0
+    local cursorToPlayer, opening, warpArmed, closing, pending = false, false, false, false, false
+    local warpX, warpZ = 0, 0
+    local stickDefault = nil
+    local request = mem.alloc(32) -- { u8 player index, pad, u64[3] }
+    local position = mem.alloc(16)
+    local frame = 0
+
+    local function live(l)
+        return l ~= 0 and mem.read("u64", l) == game.base + LAYOUT_VTABLE
+    end
+
+    -- the editor is up: its UI sequence runs (its layout object stays as it was after it closes, and the closing warp
+    -- comes after the sequence has gone: that still goes by live())
+    local editing, editorSequence = false, nil
+    local function editorUp()
+        return editing and live(layout)
+    end
+
+    function ed.layout()
+        return if editorUp() then layout else 0
+    end
+
+    function ed.cursor()
+        return if editorUp() then readVec(layout + CURSOR) else nil
+    end
+
+    function ed.player()
+        return player
+    end
+
+    function ed.groundAt(x, z)
+        writeVec(position, vector.create(x, 0, z))
+        return game.call(game.base + GROUND_HEIGHT, "f(fppl)", 0, position, 0, 0)
+    end
+
+    -- the editor is in its cursor mode (its hover runs each frame there, not while one of its menus is open)
+    local cursorAt = -10
+    function ed.cursorMode()
+        return editorUp() and os.clock() - cursorAt < 0.15
+    end
+
+    -- our own menus and modes: the build menu, terraforming
+    ed.menuOpen, ed.tfMode = false, false
+    function ed.busy()
+        return ed.menuOpen or ed.tfMode
+    end
+
+    -- Our buttons go only with the editor's plain cursor. Its hover also runs with its fence tool (+, state +0x3c0 =
+    -- 0x10), while it holds something (1 pressed, 4 held) and with its item list over it (D-pad right): the game's
+    -- menus over it are the UI sequences that open after its own
+    local EDIT_STATE, CURSOR_STATE = 0x3c0, 0
+    local OWN_SEQUENCES = { cCommonWipe = true, cWherearenExteriorEdit = true, InteriorGuideSeq = true,
+        ModScreenSeq = true } -- (ModScreenSeq: our build menu and toasts, by the modkit)
+    local menusOver = {} -- sequence address -> true
+    ui.onSequence(function(sequence, name)
+        if not sequence then
+            return
+        end
+        if name == "cWherearenExteriorEdit" then
+            editing, editorSequence = true, sequence._address
+            table.clear(menusOver)
+        elseif editorUp() and not OWN_SEQUENCES[name] then
+            menusOver[sequence._address] = true
+        end
+    end)
+    acnh.types.SequenceBase.baseOnDeactivated:after(function(sequence)
+        if not sequence then
+            return
+        end
+        local at = sequence._address
+        if at == editorSequence then
+            editing, editorSequence = false, nil
+            table.clear(menusOver)
+        elseif menusOver[at] then
+            menusOver[at] = nil
+        end
+    end)
+    -- The editor's wipe (InteriorWipePage, layout WipeInteriorWherearenIslands): eight red columns slide over the
+    -- picture and away, then rest 1192 above or below its middle, just past a 16:9 picture's edge, and are still drawn:
+    -- a taller window showed them as a red band. Each is hidden while it rests.
+    local REST = 1191
+    local wipes = {} -- page -> its columns (or false until its panes are there)
+    ui.pages.InteriorWipePage.onBuilt(function(page)
+        wipes[page] = false
+        page:onUpdate(function()
+            ed.restWipes()
+        end)
+    end)
+    acnh.types.ViewPage.destroy:after(function(view)
+        for page in wipes do
+            if page.view._address == view._address then
+                wipes[page] = nil
+            end
+        end
+    end)
+    function ed.restWipes()
+        for page, columns in wipes do
+            if not columns then
+                local root = page:root()
+                local found = {}
+                for i = 0, 7 do
+                    local pane = root and root:find(`P_Base_0{i}`)
+                    if not pane then
+                        found = nil
+                        break
+                    end
+                    found[i + 1] = { pane = pane, hidden = false }
+                end
+                columns = found or false
+                wipes[page] = columns
+            end
+            for _, column in columns or {} do
+                local resting = math.abs(column.pane.translate.y) >= REST
+                if resting and not column.hidden and column.pane.visible then
+                    column.pane.visible, column.hidden = false, true
+                elseif not resting and column.hidden then
+                    column.pane.visible, column.hidden = true, false
+                end
+            end
+        end
+    end
+    game.onFrame(ed.restWipes)
+
+    function ed.editState()
+        return if editorUp() then mem.read("u32", layout + EDIT_STATE) else -1
+    end
+    function ed.idle()
+        return ed.cursorMode() and not ed.busy() and ed.editState() == CURSOR_STATE and next(menusOver) == nil
+    end
+
+    -- ---- actors and the island's building records ----------------------------------------------------------------
+
+    local function actorTable()
+        local mgr = ptr(game.base + ACTOR_MGR)
+        return if mgr ~= 0 then ptr(mgr + 0x1c0) else 0
+    end
+
+    function ed.actors(f) -- each live actor; f returning true stops
+        local tab = actorTable()
+        local arr = if tab ~= 0 then ptr(tab + 8) else 0
+        if arr == 0 then
+            return
+        end
+        for i = 0, math.min(mem.read("u32", tab), 0x1000) - 1 do
+            local a = mem.read("u64", arr + i * 8)
+            if a ~= 0 and bit32.band(mem.read("u32", a + 0x248), 2) == 0 and f(a) then
+                return
+            end
+        end
+    end
+
+    function ed.actorOf(h) -- the live actor of a handle, or 0
+        local tab = if h ~= 0 then actorTable() else 0
+        local arr = if tab ~= 0 then ptr(tab + 8) else 0
+        local i = bit32.rshift(h, 20)
+        if arr == 0 or i >= mem.read("u32", tab) then
+            return 0
+        end
+        local a = mem.read("u64", arr + i * 8)
+        if a == 0 or bit32.band(mem.read("u32", a + 0x248), 2) ~= 0 or mem.read("u32", a + 0x230) ~= h then
+            return 0
+        end
+        return a
+    end
+
+    function ed.handle(a)
+        return mem.read("u32", a + 0x230)
+    end
+
+    function ed.vt(a)
+        return mem.read("u64", a) - game.base
+    end
+
+    function ed.delete(a)
+        game.call(game.base + DELETE, "v(p)", a)
+    end
+
+    local bodies, bodiesFrame = {}, -1
+    function ed.bodies() -- building bodies (houses, shops, bridges, inclines), found once a frame
+        if bodiesFrame ~= frame then
+            bodiesFrame = frame
+            table.clear(bodies)
+            local want = game.base + BODY_VT
+            ed.actors(function(a)
+                if mem.read("u64", a) == want then
+                    table.insert(bodies, a)
+                end
+                return false
+            end)
+        end
+        return bodies
+    end
+
+    local function saveMain() -- the main save's data (+0x70) and its save object
+        local d = ptr(game.base + SAVE_ROOT)
+        if d == 0 or bit32.band(mem.read("u8", d + 0x453), 1) ~= 0 then
+            return 0, 0
+        end
+        local x = ptr(ptr(d + 0x10))
+        local data = if x ~= 0 then ptr(x + 0x20) else 0
+        return (if data ~= 0 then data + 0x70 else 0), x
+    end
+    ed.saveMain = saveMain
+
+    function ed.saveView(view)
+        return ptr(view + 8) + mem.read("u64", view + 0x10)
+    end
+
+    -- the 47 building records of the island (0x14 bytes: u16 type, x, z (5-unit cells), rotation, look id)
+    local recordsAt, recordsFrame = nil, -1
+    function ed.records()
+        if recordsFrame ~= frame then
+            recordsFrame = frame
+            local S = saveMain()
+            local r = if S ~= 0 then ed.saveView(S + BUILDINGS_VIEW) else 0
+            recordsAt = if r ~= 0 then r else nil
+        end
+        return recordsAt
+    end
+
+    -- The save object holds the live main.dat image (+0x10) and two more (+0x18, and +0x8 -> +0x250) that saving and
+    -- the end of the day write from: the building list is copied into both after each change, else a change came back
+    -- after a reload. A copy is used only while its first 16 bytes are the live image's.
+    function ed.syncSaveCopies()
+        local S, x = saveMain()
+        if S == 0 then
+            return
+        end
+        local view = S + BUILDINGS_VIEW
+        local live, off = ptr(view + 8), mem.read("u64", view + 0x10)
+        if live == 0 or live ~= ptr(x + 0x10) then
+            return
+        end
+        local inl = ptr(x + 8)
+        for _, c in { ptr(x + 0x18), if inl ~= 0 then inl + 0x250 else 0 } do
+            if c ~= 0 and c ~= live and mem.read("u64", c) == mem.read("u64", live)
+                and mem.read("u64", c + 8) == mem.read("u64", live + 8) then
+                mem.copy(c + off, live + off, 47 * 0x14)
+            end
+        end
+    end
+
+    -- The island's building list keeps its own copy of the records (what the game saves from): entry i is
+    -- accessor->vt[0x20](accessor, i) + accessor[1], the accessor from the holder at list + 0x10
+    function ed.landEntry(idx)
+        local land = ptr(game.base + LAND)
+        local island = if land ~= 0 then ptr(land + 0x38) else 0
+        local list = if island ~= 0 then ptr(island + 0x150) else 0
+        if list == 0 then
+            return 0
+        end
+        local holder = list + 0x10
+        local acc = game.call(ptr(ptr(holder)), "p(p)", holder)
+        if acc == 0 then
+            return 0
+        end
+        local vt = ptr(acc)
+        if idx >= game.call(ptr(vt + 0x18), "u(p)", acc) then
+            return 0
+        end
+        return ptr(acc + 8) + game.call(ptr(vt + 0x20), "l(pu)", acc, idx)
+    end
+
+    -- A building record for the island's spawner, from the list's entry as 0x1260490 makes it (returned through x8,
+    -- which a call from here can't give): vtable, u8 +7, the type's kind (a sorted table of { u16 type, u32 kind }),
+    -- second vtable, x, z, rotation, look id
+    local record = mem.alloc(0x40)
+    local function makeRecord(entry)
+        for k = 0, 0x38, 8 do
+            mem.write("u64", record + k, 0)
+        end
+        mem.write("u64", record, ptr(game.base + RECORD_VT_GOT) + 0x10)
+        mem.write("u8", record + 8, mem.read("u8", entry + 7))
+        local kind, value = mem.read("u16", entry), 0
+        local kinds = ptr(ptr(game.base + BUILDING_KINDS_GOT))
+        if kinds ~= 0 then
+            local arr = ptr(kinds + 0x1e00)
+            for i = 0, mem.read("u32", kinds + 0x1df8) - 1 do
+                if mem.read("u16", arr + i * 8) == kind then
+                    value = mem.read("u32", arr + i * 8 + 4)
+                    break
+                end
+            end
+        end
+        mem.write("u32", record + 0xc, value)
+        mem.write("u64", record + 0x10, ptr(game.base + RECORD_VT2_GOT) + 0x10)
+        mem.write("s32", record + 0x18, mem.read("s16", entry + 2))
+        mem.write("s32", record + 0x1c, mem.read("s16", entry + 4))
+        mem.write("s32", record + 0x20, mem.read("s8", entry + 6))
+        mem.write("u16", record + 0x24, mem.read("u16", entry + 8))
+        return record
+    end
+
+    -- The island's building spawner builds record <idx>'s actors, as at the island's load: the new body's handle
+    -- (not always one that resolves), or nil without a building list
+    function ed.spawnRecord(idx)
+        local field = ptr(game.base + FIELD_MGR)
+        local entry = ed.landEntry(idx)
+        if field == 0 or entry == 0 then
+            print("island editor: no building list")
+            return nil
+        end
+        return game.call(game.base + BUILDING_SPAWN, "u(ppu)", field + SPAWNER, makeRecord(entry), idx)
+    end
+
+    -- ---- the controller ----------------------------------------------------------------------------------------------
+    -- f(pressed, held) each read, buttons as the Switch's (A 0, B 1, X 2, Y 3, L 6, R 7, ZL 8, ZR 9, + 10, - 11, D-pad
+    -- left 12 / up 13 / right 14 / down 15, left stick 16-19): the buttons to hide from the game, or true for all of
+    -- them and the sticks
+    local handlers, padHeld, swallowed = {}, 0, 0
+    function ed.onPad(f)
+        table.insert(handlers, f)
+    end
+
+    -- buttons hidden until they are let go (held as a menu or a mode ends: the game would take them as new presses)
+    function ed.swallow(mask)
+        swallowed = bit32.bor(swallowed, mask)
+    end
+
+    -- buttons the game reads as held from `from` to `to` seconds on (as if pressed then), and not before 2 reads nor
+    -- for fewer than 2 (should frames be slow)
+    local feeds = {}
+    function ed.feed(mask, from, to)
+        local now = os.clock()
+        table.insert(feeds, { mask = mask, from = now + from, to = now + to, wait = 2, hold = 2 })
+    end
+
+    game.hook(game.base + NPAD_CALC, "v(plllllll)", function(original, device, ...)
+        original(device, ...)
+        if device == 0 then
+            return
+        end
+        local first = device + 0x58
+        local now = 0
+        for k = 0, BLOCKS - 1 do
+            now = bit32.bor(now, mem.read("u32", first + k * BLOCK + 8))
+        end
+        local pressed = bit32.band(now, bit32.bnot(padHeld))
+        padHeld = now
+        if not editorUp() or not editorMap() or closing then
+            swallowed = 0
+            return
+        end
+        local hide, sticks = 0, false
+        for _, f in handlers do
+            local h = f(pressed, now)
+            if h == true then
+                hide, sticks = 0xffffffff, true
+            elseif h and h ~= 0 then
+                hide = bit32.bor(hide, h)
+            end
+        end
+        swallowed = bit32.band(swallowed, now)
+        hide = bit32.bor(hide, swallowed)
+        local add, clock = 0, os.clock()
+        for i = #feeds, 1, -1 do
+            local f = feeds[i]
+            if f.wait > 0 or clock < f.from then
+                f.wait -= 1
+            elseif f.hold > 0 or clock < f.to then
+                f.hold -= 1
+                add = bit32.bor(add, f.mask)
+            else
+                table.remove(feeds, i)
+            end
+        end
+        if hide == 0 and add == 0 then
+            return
+        end
+        local keep = bit32.bnot(hide)
+        for k = 0, BLOCKS - 1 do
+            local b = first + k * BLOCK
+            for s = 0, SAMPLES - 1 do
+                local at = b + s * SAMPLE + 8
+                local v = mem.read("u32", at)
+                if v ~= 0 or add ~= 0 then
+                    mem.write("u32", at, bit32.bor(bit32.band(v, keep), add))
+                end
+                if sticks then
+                    mem.write("u64", at + 8, 0)
+                    mem.write("u64", at + 16, 0)
+                end
+            end
+        end
+    end)
+
+    -- B in the cursor mode closes the editor; in one of its menus it only closes the menu (the game's closing warp
+    -- check runs for both, with the cursor on the area's middle)
+    local bAt = nil
+    local function closedWithB()
+        return bAt ~= nil and os.clock() - bAt < 5
+    end
+    ed.onPad(function(pressed)
+        if bit32.band(pressed, 2) ~= 0 then
+            bAt = if ed.idle() then os.clock() else nil
+        end
+        return 0
+    end)
+
+    -- ---- the editor cursor's effects and sounds (its XLink users' keywords, played as the editor plays them) -------
+
+    local names = {} -- keyword -> its C string
+    local function cstring(s)
+        local at = names[s]
+        if not at then
+            at = mem.alloc(#s + 1)
+            for i = 1, #s do
+                mem.write("u8", at + i - 1, string.byte(s, i))
+            end
+            names[s] = at
+        end
+        return at
+    end
+
+    local keywords = nil -- the editor's own (its keyword table): only their lookups find its XLink objects
+    local function isEditKeyword(name)
+        if not keywords then
+            keywords = {}
+            for i = 0, EDIT_KEYWORD_COUNT - 1 do
+                local p = ptr(game.base + EDIT_KEYWORDS + i * 8)
+                if p ~= 0 then
+                    keywords[mem.string(p, 64)] = true
+                end
+            end
+        end
+        return keywords[mem.string(name, 64)] == true
+    end
+
+    -- An XLink object sits 0x100 after its lookup context (obj + 0x30 -> +0x18 is the context again)
+    local soundCtx, effectCtx, ctxLayout = 0, 0, 0
+    local function objOfCtx(ctx)
+        if ctx == 0 then
+            return 0
+        end
+        local ok, obj = pcall(function()
+            local a30 = ptr(ctx + 0x130)
+            return if a30 ~= 0 and ptr(a30 + 0x18) == ctx then ctx + 0x100 else 0
+        end)
+        return if ok then obj else 0
+    end
+
+    -- The editor cursor's objects, noted when the game looks up one of its keywords (hovering or grabbing something):
+    -- the sound one finds it, the effect one doesn't. The first of an editor session are kept while they live.
+    game.hook(game.base + XLINK_SEARCH, "p(pp)", function(original, ctx, name)
+        local asset = original(ctx, name)
+        if layout ~= 0 and name ~= 0 and mem.read("u8", name) >= 0x80 and editorMap() and live(layout)
+            and isEditKeyword(name) then
+            if ctxLayout ~= layout then
+                ctxLayout, soundCtx, effectCtx = layout, 0, 0
+            end
+            if asset ~= 0 then
+                if objOfCtx(soundCtx) == 0 then
+                    soundCtx = ctx
+                end
+            elseif objOfCtx(effectCtx) == 0 then
+                effectCtx = ctx
+            end
+        end
+        return asset
+    end)
+
+    local query, emitted = mem.alloc(0x20), mem.alloc(0x10)
+    local function emit(obj, name, at, scale)
+        local a30 = ptr(obj + 0x30)
+        local ctx = if a30 ~= 0 then ptr(a30 + 0x18) else 0
+        if ctx == 0 then
+            return false
+        end
+        local asset = game.call(game.base + XLINK_SEARCH, "p(pp)", ctx, cstring(name))
+        if asset == 0 then
+            return false
+        end
+        mem.write("u64", query, ptr(game.base + XLINK_QUERY_GOT) + 0x10)
+        mem.write("u64", query + 8, asset)
+        mem.write("u64", query + 16, 0)
+        mem.write("u64", emitted, 0)
+        mem.write("u64", emitted + 8, 0)
+        game.call(game.base + XLINK_EMIT, "l(ppp)", obj, query, emitted)
+        -- an effect plays where it's told: the event gets a position, a scale and flag 4 (use them)
+        local ev = ptr(emitted)
+        if at and ev ~= 0 and mem.read("u32", ev + 0x20) == mem.read("u32", emitted + 8) then
+            writeVec(ev + 0xa8, at)
+            writeVec(ev + 0xb4, vector.create(scale, scale, scale))
+            mem.write("u32", ev + 0x184, bit32.bor(mem.read("u32", ev + 0x184), 4))
+        end
+        return true
+    end
+
+    -- An effect (smoke) and / or a sound of the editor cursor's at a spot, played in the next frame
+    local fxQueue = {}
+    function ed.fx(effect, sound, at, scale)
+        if #fxQueue < 8 then
+            table.insert(fxQueue, { effect = effect, sound = sound, at = at, scale = scale or 2.5 })
+        end
+    end
+
+    local function runFx()
+        for _, r in fxQueue do
+            if r.effect then
+                local e = objOfCtx(effectCtx)
+                if e ~= 0 then
+                    emit(e, r.effect, vector.create(r.at.x, r.at.y + 8, r.at.z), r.scale)
+                end
+            end
+            if r.sound then
+                local s = objOfCtx(soundCtx)
+                if s ~= 0 then
+                    emit(s, r.sound)
+                end
+            end
+        end
+        table.clear(fxQueue)
+    end
+
+    -- ---- the editor itself -----------------------------------------------------------------------------------------
+
+    local function atCentre() -- closing puts the cursor on the area's middle first
+        if not live(layout) then
+            return false
+        end
+        local c = readVec(layout + CURSOR)
+        return math.abs(c.x - (MIN_X + MAX_X) / 2) < 1 and math.abs(c.z - (MIN_Z + MAX_Z) / 2) < 1
+    end
+
+    -- the editor's stick ranges (normal, and the slower one while holding): each value from the parameter's vfunc 0xf0
+    local function stickParam(params, off)
+        local obj = params + off
+        return game.call(mem.read("u64", mem.read("u64", obj) + 0xf0), "p(p)", obj)
+    end
+
+    local function setCursorSpeed(l, fast)
+        if l == 0 then
+            return
+        end
+        local params = game.call(game.base + MISC_PARAMS, "p(p)", l)
+        if params == 0 then
+            return
+        end
+        local v = { stickParam(params, STICK_RANGE), stickParam(params, STICK_SPECIAL) }
+        if v[1] == 0 or v[2] == 0 then
+            return
+        end
+        if not stickDefault then
+            stickDefault = {
+                { mem.read("f32", v[1]), mem.read("f32", v[1] + 4) },
+                { mem.read("f32", v[2]), mem.read("f32", v[2] + 4) },
+            }
+        end
+        local k = if fast then SPEED else 1
+        for i = 1, 2 do
+            mem.write("f32", v[i], stickDefault[i][1] * k)
+            mem.write("f32", v[i] + 4, stickDefault[i][2] * k)
+        end
+    end
+
+    -- where B puts the player: the cursor before it was re-centred, on the island's ground
+    ed.editorClosed = false -- the editor closed with B (its warp ran): what waits for that runs now
+    local function dry(x, z) -- ground to stand on: over the surf, not a river's or pond's water (3 over a level)
+        local h = ed.groundAt(x, z)
+        return h > -8 and (math.floor(h + 100.5) - 100) % 15 ~= 3
+    end
+
+    local function inBuilding(x, z) -- a house or shop there (a bridge or incline is fine to stand on)
+        local b = if ed.buildingAt then ed.buildingAt(x, z) else 0
+        return if b ~= 0 and ed.structureOf(b) == 0 then b else 0
+    end
+
+    local function warpTarget()
+        if not editorMap() or not warpArmed or not atCentre() or not closedWithB() then
+            return nil
+        end
+        warpArmed = false
+        local x = math.clamp(warpX, ISLAND_MIN_X + 5, ISLAND_MAX_X - 5)
+        local z = math.clamp(warpZ, ISLAND_MIN_Z + 5, ISLAND_MAX_Z - 5)
+        local b = inBuilding(x, z)
+        if b ~= 0 then -- not onto a house's or shop's roof: in front of its door
+            local p = readVec(b + 0x7f0)
+            x, z = p.x, math.min(p.z + 30, ISLAND_MAX_Z - 5)
+        end
+        if not dry(x, z) then -- the sea (the sand is at -4, the surf at -12) or a river: the nearest dry spot
+            local found = false
+            for r = 5, 60, 5 do
+                for k = 0, 15 do
+                    local a = k * math.pi / 8 -- north first: away from the beach
+                    local tx = math.clamp(x + r * math.sin(a), ISLAND_MIN_X + 5, ISLAND_MAX_X - 5)
+                    local tz = math.clamp(z - r * math.cos(a), ISLAND_MIN_Z + 5, ISLAND_MAX_Z - 5)
+                    if dry(tx, tz) and inBuilding(tx, tz) == 0 then
+                        x, z, found = tx, tz, true
+                        break
+                    end
+                end
+                if found then
+                    break
+                end
+            end
+        end
+        local c = vector.create(x, ed.groundAt(x, z), z)
+        if player ~= 0 then
+            writeVec(player + SAVED_POS, c)
+            local req = ptr(player + POS_REQUEST)
+            if req ~= 0 then
+                writeVec(req + 0x2e8, c)
+                mem.write("u8", req + 0x2e4, 1)
+                mem.write("u8", req + 0x2e5, 1)
+                mem.write("u8", req + 0x2e6, 1)
+            end
+        end
+        ed.editorClosed = true
+        print(`island editor: player moved to the cursor ({math.floor(x)}, {math.floor(z)})`)
+        return c
+    end
+
+    -- the editor is allowed on the main island
+    game.hook(game.base + 0x13e44ac, "b()", function(original) return editorMap() or original() end)
+    game.hook(game.base + 0x32fa3b0, "b()", function(original) return editorMap() or original() end)
+
+    -- its area: the whole island
+    game.hook(game.base + 0x13b8fc4, "v(pp)", function(original, min, max)
+        if min ~= 0 and max ~= 0 and editorMap() then
+            writeVec(min, vector.create(MIN_X, 0, MIN_Z))
+            writeVec(max, vector.create(MAX_X, 0, MAX_Z))
+            return
+        end
+        original(min, max)
+    end)
+
+    -- it starts
+    game.hook(game.base + 0x13c97d0, "v(plllllll)", function(original, l, ...)
+        warpArmed, closing, bAt, ed.editorClosed = false, false, nil, false
+        layout = l
+        table.clear(menusOver)
+        cursorToPlayer = editorMap()
+        if not cursorToPlayer then
+            setCursorSpeed(l, false) -- rooms keep the normal speed
+        end
+        original(l, ...)
+    end)
+
+    -- its cursor is centred: on opening it goes to the player; on closing where it was is kept
+    game.hook(game.base + 0x13d5d30, "v(p)", function(original, l)
+        if warpArmed and l == layout and live(l) then
+            local c = readVec(l + CURSOR)
+            warpX, warpZ = c.x, c.z
+            if closedWithB() then
+                closing = true -- the camera keeps looking here, not at the re-centred cursor
+            end
+        end
+        original(l)
+        if cursorToPlayer and l == layout and player ~= 0 and live(l) and editorMap() then
+            cursorToPlayer, opening = false, false
+            local p = readVec(player + PLAYER_POS)
+            local x = math.clamp(p.x, MIN_X + 5, MAX_X - 5)
+            local z = math.clamp(p.z, MIN_Z + 5, MAX_Z - 5)
+            local c = vector.create(math.floor(x / 10) * 10 + 5, 0, math.floor(z / 10) * 10 + 5)
+            for _, off in CURSOR_COPIES do
+                writeVec(l + off, c)
+            end
+        end
+    end)
+
+    -- items go anywhere
+    game.hook(game.base + 0x13ea4c0, "u(plllllll)", function(original, holder, ...)
+        local r = original(holder, ...)
+        if holder == 0 or not editorMap() then
+            return r
+        end
+        if mem.read("u8", holder + 0x88) ~= 0 then
+            mem.write("u8", holder + 0x78, 1)
+        end
+        return 1
+    end)
+
+    -- the camera looks at the cursor (at the player until the cursor is there)
+    game.hook(game.base + 0x7f9070, "V()", function(original)
+        if not editorMap() then
+            return original()
+        end
+        local held = ed.spawnCamera and ed.spawnCamera() -- a build menu opens or is open: the camera stays
+        if held then
+            return held
+        end
+        if live(layout) then
+            setCursorSpeed(layout, true)
+        end
+        if live(layout) and not opening and not cursorToPlayer then
+            local c = readVec(layout + CURSOR)
+            local centre = atCentre()
+            if not warpArmed or not centre then
+                warpX, warpZ, closing = c.x, c.z, false
+            elseif closedWithB() then
+                closing = true -- re-centred on closing: the camera stays on the last spot
+            end
+            warpArmed = true
+        end
+        if (opening or cursorToPlayer or not live(layout)) and player ~= 0 then
+            return readVec(player + PLAYER_POS)
+        end
+        if not live(layout) then
+            return original()
+        end
+        local c = readVec(layout + CURSOR)
+        if closing then
+            return vector.create(warpX, c.y, warpZ)
+        end
+        return c
+    end)
+
+    -- closing: no warp wipe, the player is put at the cursor at once
+    game.hook(game.base + 0x15dc334, "u()", function(original)
+        if not editorMap() then
+            return original()
+        end
+        if warpArmed and bAt and atCentre() then
+            local c = warpTarget()
+            if c and player ~= 0 then
+                writeVec(player + PLAYER_POS, c)
+            end
+        end
+        return 0
+    end)
+
+    game.hook(game.base + 0x2309d50, "V(llllllll)", function(original, ...)
+        local c = warpTarget()
+        if c then
+            return c
+        end
+        return original(...)
+    end)
+
+    -- The editor's hover each frame (cursor mode). Its building check (0x13cfd60) runs only in Happy Home Paradise's
+    -- play mode: from the lookup just before it (the one asked with kind 0) to the building lookup it makes
+    -- (0x13d0308, buildings.luau), both play modes it may read say Happy Home Paradise's
+    local inHover = 0
+    function ed.inHover()
+        return inHover ~= 0
+    end
+
+    function ed.swapOff()
+        if swapped then
+            for _, s in swapped do
+                mem.write("u32", s[1], s[2])
+            end
+            swapped = nil
+        end
+    end
+
+    local function swapOn()
+        if swapped then
+            return
+        end
+        swapped = {}
+        for _, obj in { game.base + MODE_GLOBAL, ptr(game.base + PLAY_MODE_GOT) } do
+            if obj ~= 0 and not (swapped[1] and swapped[1][1] == obj + 0x38) then
+                table.insert(swapped, { obj + 0x38, mem.read("u32", obj + 0x38) })
+                mem.write("u32", obj + 0x38, HHP_PLAY_MODE)
+            end
+        end
+    end
+
+    game.hook(game.base + HOVER, "v(plllllll)", function(original, l, ...)
+        if l == 0 or l ~= layout or not live(l) or not editorMap() then
+            return original(l, ...)
+        end
+        cursorAt = os.clock()
+        inHover = l
+        original(l, ...)
+        inHover = 0
+        ed.swapOff()
+    end)
+
+    game.hook(game.base + HOVER_PICK, "u(ppppuull)", function(original, l, q, at, kind, a4, a5, a6, a7)
+        local gate = inHover ~= 0 and l == inHover and kind ~= 0 and kind ~= l + 0xb28 and mem.read("u32", kind) == 0
+        local r = original(l, q, at, kind, a4, a5, a6, a7)
+        if gate and bit32.band(r, 1) == 0 then
+            swapOn()
+        end
+        return r
+    end)
+
+    -- the player's button handler: the player is free; the app asked for the editor
+    game.hook(game.base + 0x2268cd4, "b(p)", function(original, p)
+        if p ~= 0 then
+            player = p
+        end
+        if pending and p ~= 0 then
+            pending = false
+            local mgr = ptr(game.base + UI_MGR)
+            if editorMap() and mgr ~= 0 then
+                local index = mem.read("u8", p + 0x1ee8)
+                mem.write("u8", request, if index < 8 then index else 0xff)
+                opening = true
+                game.call(game.base + UI_REQUEST, "v(pupu)", mgr, EXTERIOR_EDIT, request, 0)
+                print("island editor: opened")
+            else
+                print("island editor: only on your island, with the switch on")
+            end
+        end
+        return original(p)
+    end)
+
+    game.onFrame(function()
+        frame += 1
+        ed.swapOff() -- (never past the hover)
+        if #laterQueue > 0 then
+            local run = laterQueue
+            laterQueue = {}
+            for _, f in run do
+                local ok, problem = pcall(f)
+                if not ok then
+                    print(`island editor: {problem}`)
+                end
+            end
+        end
+        if #fxQueue > 0 then
+            runFx()
+        end
+    end)
+
+    require("./buildings")(ed)
+    require("./structures")(ed)
+    require("./homemenu")(ed)
+    require("./editterra")(ed)
+
+    local function open() -- what the app does (also for tests)
+        pending = true
+    end
+
+    return {
+        {
+            label = "Island editor app",
+            help = "Happy Home Paradise's outdoor editor on your island: place items anywhere, move houses (needs HHP).",
+            get = function() return state.on("islandEditor") end,
+            set = function(value) state.set("islandEditor", value) end,
+        },
+    }, open, ed
+end
