@@ -1,0 +1,13 @@
+{
+    "libs": {
+        "struct": "../../ProjectDodo-preview/modkit/lib/struct.luau",
+        "acnh": "../../ProjectDodo-preview/modkit/games/acnh/acnh.luau",
+        "acnh/ui": "../../ProjectDodo-preview/modkit/games/acnh/ui.luau",
+        "acnh/phone": "../../ProjectDodo-preview/modkit/games/acnh/phone.luau",
+        "acnh/_keyboard": "../../ProjectDodo-preview/modkit/games/acnh/keyboard.luau",
+        "acnh/screen": "../../ProjectDodo-preview/modkit/games/acnh/screen.luau",
+        "acnh/tables": "../../ProjectDodo-preview/modkit/games/acnh/tables.luau",
+        "acnh/types-3.0.3": "../../ProjectDodo-preview/modkit/games/acnh/types-3.0.3.luau"
+    },
+    "mods": ["mods/hello"]
+}

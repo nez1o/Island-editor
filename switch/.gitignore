@@ -1,0 +1,12 @@
+# Made by the build, and by tools/pack.py (files.s holds the building PC's paths)
+module/build/
+module/deploy/
+module/bytecode/
+module/*.elf
+module/source/program/files.s
+tools/*.exe
+tools/*.pdb
+
+# Luau's full source (only tools/luauc.exe needs it) and the hidden Eden test bed (keys, saves): never commit
+third_party/
+eden-test/
