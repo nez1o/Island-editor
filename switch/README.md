@@ -26,6 +26,9 @@ Needs devkitPro (devkitA64), Python 3, zig (for the compiler tool), a Project Do
    $L/Ast/src/*.cpp $L/Common/src/*.cpp $L/Bytecode/src/*.cpp` with `L=third_party/luau`.
 2. The mods and libraries to bytecode: `python tools/pack.py pack-gyroid.json` (writes `module/source/program/files.s`).
 3. `make` in `module/` (from a path without spaces). Out: `module/deploy/subsdk9` and `main.npdm`.
+4. The RomFS needs a resource size table on the Switch (a file bigger than its entry fails to load; the PC recomp
+   answers sizes itself): `python tools/make_rstb.py <Island Editor's ResourceSizeTable.srsizetable>
+   ../recomp/gyroid/romfs romfs/System/Resource/ResourceSizeTable.srsizetable`. The release zip has gyroid's RomFS and it.
 
 `tools/port_modkit.py` makes `module/source/modkit/modkit.cpp` from Project Dodo's `modkit/src/modkit.cpp` (no
 threads, files or exceptions on the Switch); run it again when the modkit changes.

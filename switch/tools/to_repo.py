@@ -36,7 +36,7 @@ copy_tree(os.path.join(root, "module", "misc"), os.path.join(target, "module", "
 copy_tree(os.path.join(root, "module", "source"), os.path.join(target, "module", "source"))
 copy_tree(os.path.join(root, "mods"), os.path.join(target, "mods"))
 os.makedirs(os.path.join(target, "tools"))
-for name in ["pack.py", "port_modkit.py", "luauc.cpp", "hidden_run.ps1", "to_repo.py"]:
+for name in ["pack.py", "port_modkit.py", "luauc.cpp", "hidden_run.ps1", "to_repo.py", "make_rstb.py"]:
     shutil.copy2(os.path.join(root, "tools", name), os.path.join(target, "tools", name))
 for name in ["README.md", ".gitignore"]:
     if os.path.exists(os.path.join(root, name)):
