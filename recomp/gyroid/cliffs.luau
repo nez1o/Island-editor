@@ -263,22 +263,31 @@ return function(state)
 
     -- ---- Walls under stacked cliffs (Island Editor's CliffLowerPieces) ---------------------------------------------
     -- Each cliff piece model is one level (15) tall, so a tile two or more levels above a neighbour leaves a see-through
-    -- band under its wall. The game adds every visible terrain piece with 0x146ab80(model manager, model, 3 x 4
-    -- transform, ...) on its render threads; a cliff piece of a tile that needs more gets one more piece per missing
-    -- level, each the piece that level's own lower neighbours call for (at level L only neighbours below L need a wall),
-    -- so it meets the cliffs beside it. Which tiles need them is worked out when the terrain changes (`walls`), so most
-    -- calls end at a lookup; the game's model for a piece kind is learnt from the cliffs it draws (any variation does).
-    -- A piece sits at its tile's middle, the cliff piece at exactly elevation * 15 (paths 0.05 higher), turned angle * 90.
-    local PLACE, LEVEL_H, MAX_EXTRA = 0x146ab80, 15, 3
+    -- band under its wall. Such a tile gets one more piece per missing level, each the piece that level's own lower
+    -- neighbours call for (at level L only neighbours below L need a wall), so it meets the cliffs beside it. Which tiles
+    -- need them is worked out when the terrain changes (`walls`).
+    -- The game draws the cliffs in a job its render threads run together, 0x11fcb00(job): each takes tiles of the area
+    -- job+0xe0 (x0, z0) .. +0xf0 (x1, z1) (tile + 16) from the counter at +0xf8 and adds the piece the tile's draw record
+    -- (table at +0x108) calls for with 0x146a660(model manager, model, 3 x 4 transform, draw context, render thread 0..2,
+    -- 0, flag). The first thread into a run adds the walls in its area the same way once its share is done, so it costs
+    -- a few calls a frame, not one per piece. The game's model for a piece kind is read from the record of a tile of that
+    -- kind (any variation does). A piece sits at its tile's middle, at exactly level * 15, turned angle * 90.
+    local JOB, ADD, LEVEL_H, MAX_EXTRA = 0x11fcb00, 0x146a660, 15, 3
+    local RENDER, TLS_KEY, TLS_GET, CORE_NUMBER = 0x5131900, 0x4ab3508, 0x3f033a0, 0x3f033b0
     local ROT_C, ROT_S = { 1, 0, -1, 0 }, { 0, 1, 0, -1 } -- cos, sin of angle * 90 degrees
     local walls, wallCount = {}, 0 -- tile index (x * H + z) -> { kind, angle, level, kind, ... }
-    local pieceModels = {} -- piece kind -> the game's model
-    local wallsOn, tilesAt, learning = false, 0, false
+    local wallList = {} -- { tile index, its pieces, ... }: what the render threads read (a new one each change)
+    local pieceModels = {} -- piece kind -> the game's model number for it
+    local samples = {} -- piece kind -> a tile of that kind, to read the model number from
+    local wallsOn, tilesAt, learning, wallError = false, 0, false, false
     local dirty = nil -- "all", or the changed blocks { x0, z0, x1, z1 } to work out again
 
     local function wallsOf(t, x, z) -- the pieces under tile (x, z), or nil
         local p = t + (x * H + z) * TILE
         local h, kind = mem.read("u8", p + ELEV), mem.read("u16", p)
+        if kind ~= 0 and CLIFF_MODELS[kind] and not samples[kind] then
+            samples[kind] = x * H + z
+        end
         if h < 2 or kind == 0 or not CLIFF_MODELS[kind] then
             return nil
         end
@@ -327,13 +336,15 @@ return function(state)
         if not t then
             wallsOn = false
             if tilesAt ~= 0 then -- (left the island: its pieces' models may go)
-                tilesAt, walls, wallCount, pieceModels, dirty = 0, {}, 0, {}, nil
+                tilesAt, walls, wallList, wallCount, pieceModels, samples, dirty = 0, {}, {}, 0, {}, {}, nil
             end
             return
         end
         if t ~= tilesAt then
-            tilesAt, walls, wallCount, pieceModels, dirty = t, {}, 0, {}, "all"
+            wallsOn = false
+            tilesAt, walls, wallList, wallCount, pieceModels, samples, dirty = t, {}, {}, 0, {}, {}, "all"
         end
+        local changed = dirty ~= nil
         if dirty == "all" then
             workOut(t, 0, 0, W - 1, H - 1)
         elseif dirty then
@@ -342,11 +353,20 @@ return function(state)
             end
         end
         dirty = nil
-        learning = false
-        if wallCount > 0 then
-            for _, list in walls do
-                for k = 1, #list, 3 do
-                    if not pieceModels[list[k]] then
+        if changed then
+            local list = {}
+            for i, pieces in walls do
+                table.insert(list, i)
+                table.insert(list, pieces)
+            end
+            wallList = list
+        end
+        if changed or learning then
+            learning = false
+            for k = 2, #wallList, 2 do
+                local pieces = wallList[k]
+                for j = 1, #pieces, 3 do
+                    if not pieceModels[pieces[j]] then
                         learning = true
                     end
                 end
@@ -355,64 +375,92 @@ return function(state)
         wallsOn = wallCount > 0
     end
 
-    game.hook(game.base + PLACE, "v(pppupupu)", function(original, mgr, model, xf, a3, a4, a5, a6, a7)
-        original(mgr, model, xf, a3, a4, a5, a6, a7)
-        if not wallsOn or type(xf) ~= "number" or xf == 0 or type(model) ~= "number" or model == 0 then
+    local function renderThread() -- the number 0..2 the job works out for the thread it runs on
+        local v = game.call(game.base + TLS_GET, "l(u)", mem.read("u32", mem.read("u64", game.base + TLS_KEY)))
+        local n = if v ~= 0 then (v - 1) % 0x100000000 else game.call(game.base + CORE_NUMBER, "u()")
+        return if n >= 0x80000000 then 0 else math.min(n, 2)
+    end
+
+    local function addWalls(job)
+        local t, list = tilesAt, wallList
+        local root = mem.read("u64", game.base + RENDER)
+        local mgr = if root ~= 0 then mem.read("u64", root + 0xd0) else 0
+        local rt = mem.read("u64", job + 0x108)
+        if t == 0 or mgr == 0 or rt == 0 then
             return
         end
-        if not learning and mem.read("f32", xf + 28) < 2 * LEVEL_H - 0.1 then
-            return -- (most pieces: below level 2 nothing needs walls under it)
-        end
-        local x, z = mem.read("f32", xf + 12), mem.read("f32", xf + 44)
-        local gx, gz = math.floor(x / 10), math.floor(z / 10)
-        local fx, fz = x - gx * 10, z - gz * 10
-        if fx < 4.9 or fx > 5.1 or fz < 4.9 or fz > 5.1 then
-            return -- not at a tile's middle
-        end
-        gx -= 16
-        gz -= 16
-        if gx < 0 or gz < 0 or gx >= W or gz >= H then
-            return
-        end
-        local i = gx * H + gz
-        local list = walls[i]
-        if not list and not learning then
-            return
-        end
-        local p = tilesAt + i * TILE
-        local h = mem.read("u8", p + ELEV)
-        local dy = mem.read("f32", xf + 28) - h * LEVEL_H
-        if h < 1 or dy < -0.02 or dy > 0.02 then
-            return -- only the cliff layer
+        -- The draw records: +0x18 width, +0x1c depth, +0x28 x, z of the first (tile + 16), +0x30 count, +0x38 records of
+        -- 0x68 bytes: +0xc flags, +0x14 model numbers (cliff piece, path).
+        local rx, rz = mem.read("s32", rt + 0x28) - 16, mem.read("s32", rt + 0x2c) - 16
+        local rw, rd = mem.read("s32", rt + 0x18), mem.read("s32", rt + 0x1c)
+        local rn, records = mem.read("u32", rt + 0x30), mem.read("u64", rt + 0x38)
+        local function recordAt(x, z)
+            local dx, dz = x - rx, z - rz
+            local i = dx + dz * rw
+            return if dx >= 0 and dz >= 0 and dx < rw and dz < rd and i < rn then records + i * 0x68 else nil
         end
         if learning then
-            local kind = mem.read("u16", p)
-            if kind ~= 0 and CLIFF_MODELS[kind] and not pieceModels[kind] then
-                pieceModels[kind] = model
+            for kind, i in samples do
+                if not pieceModels[kind] then
+                    local rec = recordAt(i // H, i % H)
+                    if mem.read("u16", t + i * TILE) ~= kind then
+                        samples[kind] = nil -- (that tile changed: look again)
+                        dirty = "all"
+                    elseif rec and mem.read("s32", rec + 0x14) >= 0 then
+                        pieceModels[kind] = mem.read("s32", rec + 0x14)
+                    end
+                end
             end
         end
-        if not list then
-            return
+        local count, models = mem.read("u32", mgr + 0x500), mem.read("u64", mgr + 0x508)
+        local context = mem.read("u64", root + 0x58)
+        if context ~= 0 then
+            context += 0x138
         end
-        local buf = mem.temp(48)
-        for k = 1, #list, 3 do
-            local m = pieceModels[list[k]]
-            mem.copy(buf, xf, 48)
-            mem.write("f32", buf + 28, list[k + 2] * LEVEL_H + dy)
-            if m then
-                local a = list[k + 1] % 4 + 1
-                local c, s = ROT_C[a], ROT_S[a]
-                mem.write("f32", buf + 0, c)
-                mem.write("f32", buf + 4, 0)
-                mem.write("f32", buf + 8, s)
-                mem.write("f32", buf + 16, 0)
-                mem.write("f32", buf + 20, 1)
-                mem.write("f32", buf + 24, 0)
-                mem.write("f32", buf + 32, -s)
-                mem.write("f32", buf + 36, 0)
-                mem.write("f32", buf + 40, c)
+        local x0, z0 = mem.read("s32", job + 0xe0) - 16, mem.read("s32", job + 0xe4) - 16
+        local x1, z1 = mem.read("s32", job + 0xf0) - 16, mem.read("s32", job + 0xf4) - 16
+        local thread = renderThread()
+        local xf = mem.temp(48)
+        mem.write("f32", xf + 20, 1)
+        for k = 1, #list, 2 do
+            local i = list[k]
+            local x, z = i // H, i % H
+            if x >= x0 and x <= x1 and z >= z0 and z <= z1 then
+                local rec = recordAt(x, z)
+                local flag = if rec then bit32.extract(mem.read("u32", rec + 0xc), 17) else 0
+                local pieces = list[k + 1]
+                mem.write("f32", xf + 12, (x + 16) * 10 + 5)
+                mem.write("f32", xf + 44, (z + 16) * 10 + 5)
+                for j = 1, #pieces, 3 do
+                    local m = pieceModels[pieces[j]]
+                    if m and m < count then
+                        local a = pieces[j + 1] % 4 + 1
+                        local c, s = ROT_C[a], ROT_S[a]
+                        mem.write("f32", xf + 0, c)
+                        mem.write("f32", xf + 8, s)
+                        mem.write("f32", xf + 32, -s)
+                        mem.write("f32", xf + 40, c)
+                        mem.write("f32", xf + 28, pieces[j + 2] * LEVEL_H)
+                        game.call(game.base + ADD, "v(ppppupu)", mgr, models + m * 0x4a8, xf, context, thread, 0, flag)
+                    end
+                end
             end
-            original(mgr, m or model, buf, a3, a4, a5, a6, a7) -- (a piece not seen yet: the top one again)
+        end
+    end
+
+    local running = {} -- job -> true from when the first thread of its run comes in until one is done
+    game.hook(game.base + JOB, "v(p)", function(original, job)
+        if wallsOn and mem.read("u32", job + 0xf8) == 0 then
+            running[job] = true
+        end
+        original(job)
+        if running[job] then
+            running[job] = nil
+            local ok, problem = pcall(addWalls, job)
+            if not ok and not wallError then
+                wallError = true
+                print(`cliffs: walls: {problem}`)
+            end
         end
     end)
 
