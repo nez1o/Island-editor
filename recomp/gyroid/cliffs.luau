@@ -1,7 +1,8 @@
 -- Stacked cliffs (Island Editor's cliff_stack): where the cliff tool refuses at a flush edge (a tile at your level whose
 -- other side drops a level), the tile it aims at is raised one level, or lowered if it is one above you, so a cliff
 -- sits right on another's edge as a save editor stacks them. The change goes through the game's own instant terrain
--- update: 0x11ee4e0 writes a 3 x 3 block of tiles, then 0x11ee6e0 (cliff models), 0x11eeba8 and 0x11eed50 (collision).
+-- update: 0x11ee4e0 writes a 3 x 3 block of tiles (its centre, and the neighbours flagged in the byte after the tiles:
+-- 0x120ac20), then 0x11ee6e0 (cliff models), 0x11eeba8 and 0x11eed50 (collision).
 -- Every terrain change also gets its raised tiles' missing walls (FixTerrainBlock).
 -- Not ported: drawing extra wall pieces under stacks two or more levels tall (it runs per piece, per frame).
 --
@@ -21,6 +22,11 @@ return function(state)
     local COOLDOWN = 90 -- frames: one swing asks several times
     local NX = { 0, 1, 1, 1, 0, -1, -1, -1 }
     local NZ = { -1, -1, 0, 1, 1, 1, 0, -1 }
+    -- The byte after a block's 9 tiles: the neighbours the game writes besides the centre, by the direction from it
+    -- (0x5f0400 atan2 of dx, dz in eighths: bit 0 S, 1 SE, 2 E, 3 NE, 4 N, 5 NW, 6 W, 7 SW; south = +z)
+    local WRITE_MASK = 12 + 9 * TILE
+    local WRITE_BIT = { [-1] = { [-1] = 0x20, [0] = 0x40, [1] = 0x80 }, [0] = { [-1] = 0x10, [1] = 0x01 },
+        [1] = { [-1] = 0x08, [0] = 0x04, [1] = 0x02 } }
     local CLIFF_MODELS = { [0] = true, [22] = true, [25] = true, [28] = true, [29] = true, [31] = true, [32] = true,
         [33] = true, [34] = true, [37] = true, [40] = true }
 
@@ -165,6 +171,22 @@ return function(state)
             end
             return if x == gx and z == gz then newElev else mem.read("u8", tile(x, z) + ELEV)
         end
+        local function oldElev(x, z)
+            if x < 0 or z < 0 or x >= W or z >= H then
+                return 0
+            end
+            return mem.read("u8", tile(x, z) + ELEV)
+        end
+        local function lowerMask(x, z, h, elevAt) -- the neighbours lower than h (bit 0 N .. 7 NW)
+            local mask = 0
+            for i = 1, 8 do
+                if elevAt(x + NX[i], z + NZ[i]) < h then
+                    mask = bit32.bor(mask, bit32.lshift(1, i - 1))
+                end
+            end
+            return mask
+        end
+        local write = 0
         mem.write("s16", block + 0, gx + 16)
         mem.write("s16", block + 2, gz + 16)
         mem.write("s16", block + 4, gx + 15)
@@ -177,17 +199,15 @@ return function(state)
                 local o = block + 12 + ((dz + 1) * 3 + dx + 1) * TILE
                 mem.copy(o, tile(x, z), TILE)
                 local model = mem.read("u16", o)
-                if CLIFF_MODELS[model] then -- river / pond tiles stay as they are
-                    local h = elev(x, z)
+                local centre = dx == 0 and dz == 0
+                local h = elev(x, z)
+                local mask = if h > 0 then lowerMask(x, z, h, elev) else 0
+                -- river / pond tiles stay as they are; a neighbour keeps its piece unless the change turns one of its
+                -- sides into an edge or back (then the game writes it too: else its old end piece leaves a crack)
+                if CLIFF_MODELS[model] and (centre or mask ~= lowerMask(x, z, h, oldElev)) then
                     mem.write("u8", o + ELEV, h)
                     local pieceModel, angle = 0, 0
                     if h > 0 then
-                        local mask = 0
-                        for i = 1, 8 do
-                            if elev(x + NX[i], z + NZ[i]) < h then
-                                mask = bit32.bor(mask, bit32.lshift(1, i - 1))
-                            end
-                        end
                         pieceModel, angle = edgePiece(mask)
                     end
                     if model ~= pieceModel then
@@ -195,9 +215,14 @@ return function(state)
                     end
                     mem.write("u16", o, pieceModel)
                     mem.write("u8", o + 4, angle)
+                    if not centre then
+                        write = bit32.bor(write, WRITE_BIT[dx][dz])
+                    end
                 end
             end
         end
+        mem.write("u8", block + WRITE_MASK, write)
+        mem.write("u8", block + WRITE_MASK + 1, 0)
         mem.write("u64", args + 0, terrain)
         mem.write("u64", args + 8, terrain + 0x778)
         mem.write("u64", args + 16, mem.read("u64", terrain + 0x58))
@@ -271,6 +296,7 @@ return function(state)
                     end
                     return mem.read("u8", t + (x * H + z) * TILE + ELEV)
                 end
+                local cx, cz = mem.read("s16", b) - 16, mem.read("s16", b + 2) - 16
                 for k = 0, 8 do
                     local o = b + 12 + k * TILE
                     local h = mem.read("u8", o + ELEV)
@@ -287,6 +313,10 @@ return function(state)
                             mem.write("u16", o, pieceModel)
                             mem.write("u16", o + 2, 0)
                             mem.write("u8", o + 4, angle)
+                            local dx, dz = x - cx, z - cz -- (a neighbour: written only if its bit is set)
+                            if (dx ~= 0 or dz ~= 0) and WRITE_BIT[dx] and WRITE_BIT[dx][dz] then
+                                mem.write("u8", b + WRITE_MASK, bit32.bor(mem.read("u8", b + WRITE_MASK), WRITE_BIT[dx][dz]))
+                            end
                         end
                     end
                 end
