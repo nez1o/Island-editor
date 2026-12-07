@@ -263,6 +263,7 @@ local rows = {
 }
 
 local menu = makeMenu(rows)
+state.menuOpen = function() return menu.isOpen end -- (for walk through anything: L / R page it)
 
 -- The two apps of their own in the phone, after the game's: each opens once the phone is put away
 require("./phoneapps")({
