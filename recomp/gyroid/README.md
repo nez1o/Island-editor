@@ -3,6 +3,7 @@
 Island Editor ported to Project Dodo, the PC recompilation of ACNH 3.0.3, as one Luau mod (`gyroid`). It needs a Project Dodo build with Luau mods (Nycolazs/ProjectDodo#114).
 
 ## What's in it
+Both phone apps come after the game's own apps in the NookPhone (none of the game's apps is replaced), each with its own tile and animated icon.
 - **Gyroid's menu** (phone app): the island switches, decorate any house, 1-bell bridges and inclines, unlock everything, weather.
 - **Island Editor** (phone app): the outdoor editor on the main island, items anywhere, move houses and shops, place, turn, resize and remove bridges, inclines and shops.
   - D-pad left opens the build menu.

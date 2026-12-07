@@ -71,7 +71,26 @@ def set_strip_static(body):
         struct.pack_into('<f', body, p + (0x2c if what == 'x' else 0x4c), v)
         seen.add(name)
     assert seen == set(STRIP_ALL), set(STRIP_ALL) - seen
+    set_strip_scroll(body)
     return bytes(body)
+
+
+def set_strip_scroll(body):
+    """The bar's middle (material W_CategoryBase_00C) is a scalloped texture projected from the bar's centre, so its
+    bumps sit on the tabs only with CategoryNum's texture scroll for the count: 0 for an odd count, -0.5 for an even
+    one. With the layout's own 0 our eight tabs got dips under the icons and cut-off circles at the ends."""
+    for t, p, sz in flyt_sections(body):
+        if t != b'mat1': continue
+        count = struct.unpack_from('<H', body, p + 8)[0]
+        for o in struct.unpack_from('<%dI' % count, body, p + 0xc):
+            m = p + o
+            if bytes(body[m:m + 0x1c]).split(b'\0')[0] != b'W_CategoryBase_00C ': continue   # (the game's, with a space)
+            flags = struct.unpack_from('<I', body, m + 0x1c)[0]
+            srt = m + 0x2c + 4 * (flags & 3)       # name, flags, 4 bytes, black, white, texture maps: the first SRT
+            assert struct.unpack_from('<5f', body, srt)[1:] == (0.0, 0.0, 1.0, 1.0), 'W_CategoryBase_00C SRT moved'
+            struct.pack_into('<f', body, srt, -0.5 if TAB_TOTAL % 2 == 0 else 0.0)
+            return
+    raise ValueError('W_CategoryBase_00C not found')
 
 
 def add_tab_pane(body, tab):

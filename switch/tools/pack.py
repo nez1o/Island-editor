@@ -146,8 +146,111 @@ local function makeHeap(sequences, nodes)
     end
     return types.ExpHeap.create(size, "ModScreen", parent, 8, 1, true)
 end""")
+# A screen's frame asked every node what it shows: on a console Gyroid's menu (1003 nodes) took 13-16 ms a frame, and
+# a color from a function was painted again each frame. Now only the nodes that can change are asked, and a color
+# only when it changed.
+SCREEN_LIVE = (
+    "local function ask(node)\n",
+    """-- Switch: a frame asks only the nodes that can change by themselves (a function for what it shows, a tween, a texture
+-- on its way, a list and what is in one, a button, one with onFrame); the others stay as start() or set() left them.
+-- The list is made again with the nodes, or when set(), tween() or a texture changes one
+local function isLive(node)
+    if node.cell or node.kind == "scroll" or node.kind == "button" or node.wants or next(node.tweens) or node.props.onFrame then
+        return true
+    end
+    for key, value in node.props do
+        if type(value) == "function" and setters[key] then
+            return true
+        end
+    end
+    return false
+end
+
+local function liveNodes(of)
+    if of.live and of.liveOf == of.nodes then
+        return of.live
+    end
+    local live = {}
+    for _, node in of.nodes do
+        if isLive(node) then
+            table.insert(live, node)
+        end
+    end
+    of.live, of.liveOf = live, of.nodes
+    return live
+end
+
+-- Switch: a table (a color) counts as changed when what is in it did; `asked` keeps a copy, as the one given can change
+local function sameAsAsked(now, was)
+    if type(now) ~= "table" or type(was) ~= "table" then
+        return now == was
+    end
+    if #now ~= #was then
+        return false
+    end
+    for i, v in now do
+        if was[i] ~= v then
+            return false
+        end
+    end
+    return true
+end
+
+local function ask(node)
+""")
+SCREEN_ASKED = (
+    """            local now = run(value)
+            local was = node.asked[key]
+            if now ~= was or type(now) == "table" then
+                node.asked[key] = now
+""",
+    """            local now = run(value)
+            if not sameAsAsked(now, node.asked[key]) then
+                node.asked[key] = if type(now) == "table" then table.clone(now) else now
+""")
+# Showing or hiding a node made the D-pad's links again (every node placed, each button against each other): Gyroid's
+# hopping sprite did that every few frames. Only a button, or what one is in, changes where the D-pad goes.
+SCREEN_RELINK = (
+    """    visible = function(node, value)
+        node.pane.visible = value
+        node.owner.relinks = true
+    end,
+""",
+    """    visible = function(node, value)
+        node.pane.visible = value
+        if holdsButton(node) then
+            node.owner.relinks = true
+        end
+    end,
+""")
+SCREEN_HOLDS = (
+    "local setters = {\n",
+    """-- Switch: a button, or what one is in
+local function holdsButton(node)
+    if node.kind == "button" then
+        return true
+    end
+    for _, child in node.children do
+        if holdsButton(child) then
+            return true
+        end
+    end
+    return false
+end
+
+local setters = {
+""")
 LIB_SWAPS = {
-    "acnh/screen": [SCREEN_HEAP, ("    local heap = makeHeap(sequences)\n", "    local heap = makeHeap(sequences, #of.nodes)\n")],
+    "acnh/screen": [
+        SCREEN_HEAP, ("    local heap = makeHeap(sequences)\n", "    local heap = makeHeap(sequences, #of.nodes)\n"),
+        SCREEN_LIVE, SCREEN_ASKED,
+        ("        node.wants = node.borrowed\n", "        node.wants = node.borrowed\n        node.owner.live = nil\n"),
+        ("        node.asked[key] = nil\n", "        node.asked[key] = nil\n        node.owner.live = nil\n"),
+        ("        node.tweens[key] = {\n", "        node.owner.live = nil\n        node.tweens[key] = {\n"),
+        ("    for _, node in of.nodes do\n        if node.isRemoved then\n            continue\n        end\n        ask(node)\n",
+         "    for _, node in liveNodes(of) do\n        if node.isRemoved then\n            continue\n        end\n        ask(node)\n"),
+        SCREEN_HOLDS, SCREEN_RELINK,
+    ],
 }
 
 

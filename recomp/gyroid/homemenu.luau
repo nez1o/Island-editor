@@ -14,6 +14,7 @@
 --   0x340b370 (menu, event)   a cell's name bubble: our tabs as the roof tab with made-up ids (61000 + ...)
 --   0x340c1d0 (menu, event)   A on a cell
 -- The camera stays where it was for a spawn menu (no close-up of the borrowed house).
+local ui = require("@acnh/ui")
 local pill = require("./pill")
 
 return function(ed)
@@ -160,6 +161,33 @@ return function(ed)
     hook(0x2fe5370, "v(puu)", function(original, bar, count, selected)
         original(bar, count, selected)
         barCount(bar, count, true)
+    end)
+
+    -- Our eight tabs at the game's spacing (98, as its five have) make the bar 824 wide, past the screen's right edge
+    -- (its R cut off). So with ours the bar (N_Category_02) is drawn smaller around its middle (W_CategoryBase_00, at
+    -- 440, 430 in it), within the menu's frame below it, as the game's menus with more tabs have smaller ones
+    local BAR_SCALE, BAR_MIDDLE_X, BAR_MIDDLE_Y = 0.82, 440, 430
+    local barAsBuilt = setmetatable({}, { __mode = "k" }) -- page -> N_Category_02's own place
+    ui.pages.WherearenIslandsCustomHomePage.onBuilt(function(page)
+        page:onUpdate(function()
+            local root = page:root()
+            local bar = root and root:find("N_Category_02")
+            if not bar then
+                return
+            end
+            local at = barAsBuilt[page]
+            if not at then
+                at = bar.translate
+                barAsBuilt[page] = at
+            end
+            local ours = homeStrip ~= 0 and ed.map() and mem.read("u32", homeStrip + 0x28) > 5
+            local s = if ours then BAR_SCALE else 1
+            if math.abs(bar.scale.x - s) > 0.001 then
+                bar.translate = vector.create(at.x + BAR_MIDDLE_X * (1 - s), at.y + BAR_MIDDLE_Y * (1 - s), at.z)
+                bar.scale = vector.create(s, s, 0)
+                bar.moved = true
+            end
+        end)
     end)
 
     -- ---- what the menu is on ---------------------------------------------------------------------------------------

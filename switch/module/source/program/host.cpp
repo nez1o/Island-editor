@@ -19,7 +19,12 @@
 #include "modkit_switch.hpp"
 
 namespace nn::fs {
-Result DeleteFile(char const* path);  // the SDK has it, exlaunch's headers don't
+// The SDK has these, exlaunch's headers don't
+Result DeleteFile(char const* path);
+Result RenameFile(char const* from, char const* to);
+struct CommitOption;
+Result Commit(char const* mount, CommitOption const& option);  // the two the game commits its save with
+Result Commit(char const* const* mounts, int count);
 }
 
 // What the game reads its controllers with, each frame (the recomp's mods_frame is in the same ones, hle_hid.cpp)
@@ -45,6 +50,7 @@ constexpr const char* kVersion = "3.0.3";
 constexpr const char* kModsDir = "mods";       // in files.s: "mods/<mod>/<file>.luau"
 constexpr const char* kSdDir = "sd:/modkit";   // the log, on the SD card
 constexpr const char* kLogPath = "sd:/modkit/log.txt";
+constexpr const char* kDataDir = "sd:/modkit/data";  // each mod's game.data, <mod>.json
 
 mk_state* g_mods = nullptr;
 
@@ -84,9 +90,15 @@ void append_to_file(const char* text, size_t size) {
     nn::fs::CloseFile(file);
 }
 
+void write_waiting_data();  // (game.data, below)
+
 void log_writer(void*) {
+    uint64_t logged = svcGetSystemTick();
     for (;;) {
-        svcSleepThread(1'000'000'000);
+        svcSleepThread(100'000'000);
+        write_waiting_data();
+        if (svcGetSystemTick() - logged < 19'200'000) continue;  // the log: once a second
+        logged = svcGetSystemTick();
         g_log_lock->lock();
         const size_t size = std::exchange(g_log_size, 0);
         std::memcpy(g_log_writing, g_log_waiting, size);
@@ -145,6 +157,106 @@ void write_log(const char* text, size_t size) {
 void host_log(void*, const char* text) {
     const std::string line = std::string("mods: ") + text;
     write_log(line.data(), line.size());
+}
+
+// ---- game.data: each mod's, sd:/modkit/data/<mod>.json --------------------------------------------------------------
+//
+// When the game commits its save, modkit's mk_save hands each mod's changed game.data to host_save_data, on the thread
+// that committed, with Lua held: so the text waits here, and the log's thread writes it within a tenth of a second
+// (before that thread runs, at once). Whole or not at all: <mod>.json.new first, then in the old one's place (a crash
+// in between leaves the .new, which loads)
+
+struct DataWaiting {
+    char mod[64];
+    char* text;  // malloc's, null when written
+    size_t size;
+};
+DataWaiting g_data[8];
+size_t g_data_mods = 0;
+
+void write_data_file(const char* mod, const char* text, size_t size) {
+    char path[128], fresh[136];
+    std::snprintf(path, sizeof path, "%s/%s.json", kDataDir, mod);
+    std::snprintf(fresh, sizeof fresh, "%s.new", path);
+    nn::fs::CreateDirectory(kDataDir);
+    nn::fs::DeleteFile(fresh);
+    nn::fs::FileHandle file;
+    bool good = R_SUCCEEDED(nn::fs::CreateFile(fresh, int64_t(size))) &&
+                R_SUCCEEDED(nn::fs::OpenFile(&file, fresh, nn::fs::OpenMode_Write));
+    if (good) {
+        const auto flush = nn::fs::WriteOption::CreateOption(nn::fs::WriteOptionFlag_Flush);
+        good = !size || R_SUCCEEDED(nn::fs::WriteFile(file, 0, text, size, flush));
+        nn::fs::CloseFile(file);
+    }
+    if (good) {
+        nn::fs::DeleteFile(path);
+        good = R_SUCCEEDED(nn::fs::RenameFile(fresh, path));
+    }
+    if (good)
+        log("modkit: %s's game.data saved (%zu bytes)", mod, size);
+    else
+        log("modkit: %s's game.data was not saved: the SD card said no", mod);
+}
+
+void write_waiting_data() {
+    for (size_t k = 0;; k++) {
+        g_log_lock->lock();
+        if (k >= g_data_mods) {
+            g_log_lock->unlock();
+            return;
+        }
+        char mod[64];
+        std::memcpy(mod, g_data[k].mod, sizeof mod);
+        char* text = std::exchange(g_data[k].text, nullptr);
+        const size_t size = g_data[k].size;
+        g_log_lock->unlock();
+        if (text) write_data_file(mod, text, size), std::free(text);
+    }
+}
+
+void host_save_data(void*, const char* mod, const char* text, size_t size) {
+    if (!g_sd) return;
+    char* copy = static_cast<char*>(std::malloc(size ? size : 1));
+    if (!copy) {
+        log("modkit: %s's game.data was not saved: no memory for it", mod);
+        return;
+    }
+    std::memcpy(copy, text, size);
+    g_log_lock->lock();
+    DataWaiting* slot = nullptr;
+    for (size_t k = 0; k < g_data_mods && !slot; k++)
+        if (!std::strcmp(g_data[k].mod, mod)) slot = &g_data[k];
+    if (!slot && g_data_mods < std::size(g_data)) {
+        slot = &g_data[g_data_mods++];
+        std::snprintf(slot->mod, sizeof slot->mod, "%s", mod);
+    }
+    char* older = nullptr;
+    if (slot) older = std::exchange(slot->text, copy), slot->size = size, copy = nullptr;
+    const bool later = g_log_later;
+    g_log_lock->unlock();
+    std::free(older);
+    if (copy) {
+        log("modkit: %s's game.data was not saved: too many mods", mod);
+        std::free(copy);
+    } else if (!later) {
+        write_waiting_data();
+    }
+}
+
+// Its size, and up to `size` of it into `text`; 0: none
+size_t host_load_data(void*, const char* mod, char* text, size_t size) {
+    for (const char* end : {"", ".new"}) {
+        char path[136];
+        std::snprintf(path, sizeof path, "%s/%s.json%s", kDataDir, mod, end);
+        nn::fs::FileHandle file;
+        if (!g_sd || R_FAILED(nn::fs::OpenFile(&file, path, nn::fs::OpenMode_Read))) continue;
+        long all = 0;
+        nn::fs::GetFileSize(&all, file);
+        if (text && size && all > 0) nn::fs::ReadFile(file, 0, text, ulong(std::min(size, size_t(all))));
+        nn::fs::CloseFile(file);
+        return all > 0 ? size_t(all) : 0;
+    }
+    return 0;
 }
 
 // ---- the mods' files: the RomFS sizes built into the module (files.s), the mods in content:/modkit/mods.bin --------
@@ -710,6 +822,8 @@ bool load_mods(uint64_t n) {
     host.alloc = host_alloc;
     host.hook = host_hook;
     host.callback = host_callback;
+    host.load_data = host_load_data;
+    host.save_data = host_save_data;
     g_mods = mk_create(&host);
 
     for (uint64_t k = 0; k < files.count(); k++) {
@@ -1031,6 +1145,22 @@ NPAD_HOOKS(NpadFullKeyState, 0)
 NPAD_HOOKS(NpadHandheldState, 1)
 NPAD_HOOKS(NpadJoyDualState, 2)
 
+// The game committed its save: the mods' game.data that changed goes with it (host_save_data)
+HOOK_DEFINE_TRAMPOLINE(CommitOne) {
+    static Result Callback(char const* mount, nn::fs::CommitOption const& option) {
+        const Result result = Orig(mount, option);
+        if (g_mods && R_SUCCEEDED(result)) mk_save(g_mods);
+        return result;
+    }
+};
+HOOK_DEFINE_TRAMPOLINE(CommitSome) {
+    static Result Callback(char const* const* mounts, int count) {
+        const Result result = Orig(mounts, count);
+        if (g_mods && R_SUCCEEDED(result)) mk_save(g_mods);
+        return result;
+    }
+};
+
 #define NPAD_INSTALL(Type)                                                                                        \
     State##Type::InstallAtFuncPtr(static_cast<void (*)(nn::hid::Type*, const unsigned int&)>(nn::hid::GetNpadState)); \
     States##Type::InstallAtFuncPtr(static_cast<int (*)(nn::hid::Type*, int, const unsigned int&)>(nn::hid::GetNpadStates));
@@ -1051,6 +1181,8 @@ extern "C" void exl_main(void*, void*) {
         HeapsMade::InstallAtOffset(kHeapsMade);
         g_heaps_hooked = true;
     }
+    CommitOne::InstallAtFuncPtr(static_cast<Result (*)(char const*, nn::fs::CommitOption const&)>(nn::fs::Commit));
+    CommitSome::InstallAtFuncPtr(static_cast<Result (*)(char const* const*, int)>(nn::fs::Commit));
     StyleSetHook::InstallAtFuncPtr(nn::hid::GetNpadStyleSet);
     NPAD_INSTALL(NpadFullKeyState)
     NPAD_INSTALL(NpadHandheldState)

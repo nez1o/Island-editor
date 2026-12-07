@@ -219,6 +219,23 @@ return function(state)
     end
     game.onFrame(ed.restWipes)
 
+    -- The client's theme that Happy Home Paradise's designing shows at the bottom left (WherearenThemeForCatalogLikePage,
+    -- layout StorageInteriorWherearenIslandsTheme: its name over a zigzag band, "Construction Job Site" here): none on
+    -- the island
+    ui.pages.WherearenThemeForCatalogLikePage.onBuilt(function(page)
+        page:onUpdate(function()
+            local root = page:root()
+            local holder = root and root.rootPane
+            local pane = holder and holder.pane
+            if pane then
+                local show = not editorMap()
+                if pane.visible ~= show then
+                    pane.visible = show
+                end
+            end
+        end)
+    end)
+
     function ed.editState()
         return if editorUp() then mem.read("u32", layout + EDIT_STATE) else -1
     end

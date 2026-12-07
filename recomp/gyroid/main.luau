@@ -210,7 +210,7 @@ end
 -- The phone app can be switched off in the menu: the settings' Mods page (F1) brings it back (the original's
 -- toggles.txt). Whichever of the two changed last is what counts.
 local settings = game.settings({
-    { "phoneApp", true, name = "Gyroid's menu in the phone", info = "The Gyroid's menu app on the NookPhone's first page" },
+    { "phoneApp", true, name = "Gyroid's menu in the phone", info = "The Gyroid's menu app in the NookPhone, after the game's apps" },
 })
 local settingNow = settings.phoneApp
 game.onFrame(function()
@@ -262,32 +262,18 @@ local rows = {
 
 local menu = makeMenu(rows)
 
--- The two apps in the phone's first page, as the original's: the menu opens once the phone is put away
-local menuWanted
+-- The two apps of their own in the phone, after the game's: each opens once the phone is put away
 require("./phoneapps")({
-    menu = { name = "Gyroid's menu", on = function() return on("phoneApp") end, open = function() menuWanted = os.clock() end },
+    menu = {
+        name = "Gyroid's menu",
+        on = function() return on("phoneApp") end,
+        open = function()
+            if not menu.isOpen then
+                menu:open()
+            end
+        end,
+    },
     editor = { name = "Island Editor", on = function() return on("islandEditor") end, open = openEditor },
 })
-
-local function phoneAway()
-    local menus = acnh.types.MenuSequences.instance()
-    local device = menus and menus.device
-    if not device then
-        return true
-    end
-    local ok, now = pcall(device.state, device)
-    return ok and now == "idle"
-end
-
-game.onFrame(function()
-    if not menuWanted then
-        return
-    end
-    if menu.isOpen or os.clock() - menuWanted > 8 then
-        menuWanted = nil
-    elseif phoneAway() then
-        menu:open()
-    end
-end)
 
 print("Gyroid's menu: loaded")
