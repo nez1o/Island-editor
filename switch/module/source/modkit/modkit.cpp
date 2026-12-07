@@ -226,7 +226,7 @@ ModUse* use_of(mk_state* s, const std::string& mod) {
 void* lua_alloc(void* user, void* p, size_t before, size_t size) {
     auto* s = static_cast<mk_state*>(user);
     if (!size) {
-        std::free(p);
+        mkswitch::lua_free(p, before);
         return nullptr;
     }
     const ModUse* use = s->current ? s->current->mod : nullptr;
@@ -234,7 +234,7 @@ void* lua_alloc(void* user, void* p, size_t before, size_t size) {
         s->refused = true;
         return nullptr;
     }
-    return std::realloc(p, size);
+    return mkswitch::lua_realloc(p, before, size);
 }
 
 void report(mk_state* s, const std::string& mod, const std::string& error) {
@@ -1495,11 +1495,11 @@ lua_State* new_thread(lua_State* L, Load* load, const std::string& file) {
     return T;
 }
 
-std::string compile(const std::string& source) { return source; }  // Switch: bytecode already, from tools/luauc
+const std::string& compile(const std::string& source) { return source; }  // Switch: bytecode already (tools/luauc)
 
 // Pushes the compiled source; false: an error message instead
 bool load_chunk(lua_State* T, const std::string& name, const std::string& source) {
-    const std::string code = compile(source);
+    const std::string& code = compile(source);
     return luau_load(T, ("=" + name).c_str(), code.data(), code.size(), 0) == 0;
 }
 
@@ -1560,7 +1560,7 @@ int mod_require(lua_State* L) {
     std::string source;
     const mk_lib* end = s->host.libs + s->host.lib_count;
     const mk_lib* found = lib ? std::find_if(s->host.libs, end, [&](const mk_lib& l) { return path == l.name; }) : end;
-    if (lib && found != end) source.assign(found->source, found->size);
+    if (lib && found != end) {}  // Switch: loaded from the library's own bytes, below
     else if (lib || !read_file(path_of(s, mod + "/" + path + ".luau"), &source)) luaL_error(L, "no module %s", name.c_str());
 
     lua_pushlightuserdata(L, s);
@@ -1569,7 +1569,8 @@ int mod_require(lua_State* L) {
     lua_setmemcat(T, use_of(s, load->name)->category);
     Load* const loading = s->current->loading;
     if (lib && loading) s->current->loading = load;  // what it hooks now is for every mod
-    const bool good = load_chunk(T, lib ? name : mod + "/" + path, source) && traced_pcall(T, 0, 1) == LUA_OK;
+    const bool good = (lib ? luau_load(T, ("=" + name).c_str(), found->source, found->size, 0) == 0
+                           : load_chunk(T, mod + "/" + path, source)) && traced_pcall(T, 0, 1) == LUA_OK;
     s->current->loading = loading;
     if (!good) {
         lua_pushnil(L);

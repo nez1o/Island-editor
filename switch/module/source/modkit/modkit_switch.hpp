@@ -41,6 +41,10 @@ uintptr_t thread_id();
 // A file of the mods as built into the module ("<mods_dir>/<mod>/<file>.luau", bytecode); false: none
 bool read_file(const char* path, std::string* text);
 
+// Lua's memory, from the game's own heap (host.cpp): as realloc and free, told each block's size
+void* lua_realloc(void* p, size_t before, size_t size);
+void lua_free(void* p, size_t size);
+
 // The parts of a text between separators, as std::getline gives them
 class Parts {
 public:

@@ -4,7 +4,7 @@ Runs Project Dodo's Luau mods, here the gyroid port of Island Editor (`../recomp
 Switch (Atmosphere) or in an emulator. **ACNH 3.0.3 only.**
 
 It is an exlaunch module (`subsdk9`) holding the Luau VM and Project Dodo's modkit, the same mod runtime the PC
-recomp has. The mods are compiled to Luau bytecode on the PC and built into the module.
+recomp has. The mods are compiled to Luau bytecode on the PC, into `romfs/modkit/mods.bin`.
 
 ## Install (release zip)
 
@@ -24,8 +24,10 @@ Needs devkitPro (devkitA64), Python 3, zig (for the compiler tool), a Project Do
 1. The compiler: `zig c++ -O2 -std=c++17 -target x86_64-windows-gnu -I$L/Compiler/include -I$L/Ast/include
    -I$L/Common/include -I$L/Bytecode/include -o tools/luauc.exe tools/luauc.cpp $L/Compiler/src/*.cpp
    $L/Ast/src/*.cpp $L/Common/src/*.cpp $L/Bytecode/src/*.cpp` with `L=third_party/luau`.
-2. The mods and libraries to bytecode: `python tools/pack.py pack-gyroid.json` (writes `module/source/program/files.s`).
-3. `make` in `module/` (from a path without spaces). Out: `module/deploy/subsdk9` and `main.npdm`.
+2. The mods and libraries to bytecode: `python tools/pack.py pack-gyroid.json` (writes `module/romfs/modkit/mods.bin`
+   and `module/source/program/files.s`).
+3. `make` in `module/` (from a path without spaces). Out: `module/deploy/subsdk9` and `main.npdm`. The mod is these
+   two in `exefs/`, and in `romfs/`: `modkit/mods.bin` and the mods' own RomFS files.
 
 `tools/port_modkit.py` makes `module/source/modkit/modkit.cpp` from Project Dodo's `modkit/src/modkit.cpp` (no
 threads, files or exceptions on the Switch); run it again when the modkit changes.
@@ -39,6 +41,18 @@ threads, files or exceptions on the Switch); run it again when the modkit change
   has only a few hundred bytes to spare (a bigger one crashes the boot). So no table is shipped: `pack.py` measures
   what each of a mod's RomFS files can need (Project Dodo's formula) and the module answers the table's lookup with
   it, only ever raising the game's own size.
+- Memory: the game gives its heap all the memory the code leaves, so whatever the module takes, the game loses (32 MB
+  of module memory crashed a Switch's boot: AppStaticHeap, a fixed 2015 MB, no longer fit in the task heap cOthers).
+  So the module is small (about 1.7 MB, like Island Editor's), its bytecode is a RomFS file, and Lua's memory comes
+  from what cOthers keeps spare, only as Lua uses it and leaving 2 MB. The mods load once the game has made its heaps,
+  at the boot, if there are 12 MB to spare.
+- More room: a Switch gives the game about 112 MB less than an emulator, so cOthers keeps only about 26 MB (138 MB in
+  Eden), too little for gyroid's screens. So where cOthers would keep less than 96 MB, the module makes AppStaticHeap
+  and the game's resource heap in it (ResUnitMgr, 1153 MB, of which an island used 297 MB) smaller by the difference
+  (at most 256 MB). `sd:/modkit/memory.txt` sets the MB instead (0: the game's own sizes).
+- The log, `sd:/modkit/log.txt`: until the first frame each line is written at once (a crash at the boot keeps them);
+  then a thread of the module's writes them once a second, as one write can take the SD card 0.4 s. A slow frame is
+  logged with the mods' share of it and the slowest hook.
 - `source/program/libc.cpp`: what newlib needs (locks, clocks) without libnx.
 - Optional test presses: `sd:/modkit/input.txt` as the recomp's `NX_INPUT_SCRIPT` (`22:A:0.2;27:A:0.2`: seconds after
   the first controller read, a button, seconds held).

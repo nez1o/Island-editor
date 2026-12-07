@@ -1,5 +1,7 @@
-"""Builds the mods into the module: each .luau file to bytecode with tools/luauc.exe (the console has no Luau compiler),
-then module/source/program/files.s, which has them all for host.cpp.
+"""Builds the mods for the module: each .luau file to bytecode with tools/luauc.exe (the console has no Luau compiler),
+all in module/romfs/modkit/mods.bin, which goes in the mod's RomFS (host.cpp reads it as content:/modkit/mods.bin once
+the game runs: in the module it would take its room from the game's heaps). The module itself gets
+module/source/program/files.s: the RomFS sizes (below).
 usage: python tools/pack.py [pack.json]
 pack.json: {"libs": {"<require name>": "<file.luau>", ...}, "mods": ["<mod folder>", ...]}, paths from switch-lua/.
 A mod's romfs/ folder is not built in (Atmosphere's LayeredFS serves it), but the most each of its files can need of the
@@ -120,9 +122,52 @@ def compile_file(source, target):
         sys.exit(done.stderr.strip() or f"luauc failed on {source}")
 
 
+# What the console needs changed in Project Dodo's libraries, each found exactly once (else this stops and says which)
+SCREEN_HEAP = (
+    """local function makeHeap(sequences)
+    local parent = roomOf(sequences)
+    return parent and types.ExpHeap.create(HEAP, "ModScreen", parent, 8, 1, true)
+end""",
+    """-- Switch: a console can leave cOthers little room (26 MB on one, which Lua's memory comes from too). There a screen's
+-- heap is what its page is likely to need: measured, a note's page 33 KB of 8 nodes, Gyroid's menu's 1.6 MB of 1003
+-- (more than half of a heap is spare after OWN); the game and Lua keep ROOM_LEFT
+local PLENTY, ROOM_LEFT, PAGE_LEAST, PAGE_PER_NODE = 64 * 1024 * 1024, 4 * 1024 * 1024, 1024 * 1024, 5 * 1024
+local function makeHeap(sequences, nodes)
+    local parent = roomOf(sequences)
+    if not parent then
+        return nil
+    end
+    local room, size = parent:getMaxAllocatableSize(8), HEAP
+    if room < HEAP + PLENTY then
+        size = math.min(HEAP, OWN + math.max(PAGE_LEAST, nodes * PAGE_PER_NODE))
+        if room < size + ROOM_LEFT then
+            return nil
+        end
+    end
+    return types.ExpHeap.create(size, "ModScreen", parent, 8, 1, true)
+end""")
+LIB_SWAPS = {
+    "acnh/screen": [SCREEN_HEAP, ("    local heap = makeHeap(sequences)\n", "    local heap = makeHeap(sequences, #of.nodes)\n")],
+}
+
+
+def lib_source(name, path):
+    if name not in LIB_SWAPS:
+        return path
+    text = open(path, encoding="utf-8").read()
+    for old, new in LIB_SWAPS[name]:
+        if text.count(old) != 1:
+            sys.exit(f"pack: expected this once in {path}, found it {text.count(old)} times:\n{old}")
+        text = text.replace(old, new)
+    swapped = os.path.join(out_dir, "swapped", name.replace("/", "__") + ".luau")
+    os.makedirs(os.path.dirname(swapped), exist_ok=True)
+    open(swapped, "w", encoding="utf-8", newline="\n").write(text)
+    return swapped
+
+
 for name, path in config["libs"].items():
     target = os.path.join(out_dir, "libs", name.replace("/", "__") + ".luauc")
-    compile_file(os.path.normpath(os.path.join(root, path)), target)
+    compile_file(lib_source(name, os.path.normpath(os.path.join(root, path))), target)
     entries.append((name, 1, target, 0))
 
 for folder in config["mods"]:
@@ -148,25 +193,44 @@ for folder in config["mods"]:
             name = name[:-3] if name.endswith(".zs") else name  # the game asks without it
             entries.append((name, 3, None, resource_size(name, open(os.path.join(at, file), "rb").read())))
 
-lines = ["// Made by tools/pack.py: the mods as bytecode, for host.cpp. A count, then name, data (both from modkit_files),",
-         "// size and kind for each.",
+# The RomFS sizes, in the module (the game loads files before the first frame): a count, then name (from
+# modkit_files), 0, size and kind 3 for each
+sizes = [e for e in entries if e[1] == 3]
+lines = ["// Made by tools/pack.py: the most each of the mods' RomFS files can need, for host.cpp. A count, then name (from",
+         "// modkit_files), 0, size and kind (3) for each.",
          '    .section .rodata.modkit_files, "a", %progbits',
          "    .balign 16",
          "    .global modkit_files",
          "    .hidden modkit_files",
          "modkit_files:",
-         f"    .quad {len(entries)}"]
-for k, (name, kind, target, rsize) in enumerate(entries):
-    data, size = (f"modkit_data{k} - modkit_files", f"modkit_data{k}_end - modkit_data{k}") if target else ("0", str(rsize))
-    lines.append(f"    .quad modkit_name{k} - modkit_files, {data}, {size}, {kind}")
-for k, (name, kind, target, _) in enumerate(entries):
+         f"    .quad {len(sizes)}"]
+for k, (name, kind, _, rsize) in enumerate(sizes):
+    lines.append(f"    .quad modkit_name{k} - modkit_files, 0, {rsize}, {kind}")
+for k, (name, _, _, _) in enumerate(sizes):
     lines.append(f'modkit_name{k}: .asciz "{name}"')
-for k, (name, kind, target, _) in enumerate(entries):
-    if target:
-        lines += ["    .balign 16", f"modkit_data{k}:", f'    .incbin "{target.replace(os.sep, "/")}"', f"modkit_data{k}_end:"]
-
 out = os.path.join(root, "module", "source", "program", "files.s")
 open(out, "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
+
+# The mods: the same table, with data, offsets from the file's start
+files = [e for e in entries if e[1] != 3]
+names = b""
+name_at = []
+for name, _, _, _ in files:
+    name_at.append(len(names))
+    names += name.encode("utf-8") + b"\0"
+head = 8 + 32 * len(files)
+at = (head + len(names) + 15) & ~15
+table, blobs = [], b""
+for k, (name, kind, target, _) in enumerate(files):
+    data = open(target, "rb").read() if target else b""
+    table.append(struct.pack("<QQQQ", head + name_at[k], at + len(blobs) if target else 0, len(data), kind))
+    blobs += data + b"\0" * (-len(data) % 16)
+blob = struct.pack("<Q", len(files)) + b"".join(table) + names
+blob += b"\0" * (at - len(blob)) + blobs
+mods_bin = os.path.join(root, "module", "romfs", "modkit", "mods.bin")
+os.makedirs(os.path.dirname(mods_bin), exist_ok=True)
+open(mods_bin, "wb").write(blob)
+
 size = sum(os.path.getsize(t) for _, _, t, _ in entries if t)
 print(f"pack: {sum(1 for e in entries if e[1] == 2)} mods, {sum(1 for e in entries if e[1] == 1)} libraries, "
-      f"{size // 1024} KB of bytecode, {sum(1 for e in entries if e[1] == 3)} RomFS sizes -> {out}")
+      f"{size // 1024} KB of bytecode -> {mods_bin}; {len(sizes)} RomFS sizes -> {out}")

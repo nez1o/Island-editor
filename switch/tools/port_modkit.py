@@ -47,7 +47,16 @@ swap("""std::string compile(const std::string& source) {
     std::string text(code, size);
     std::free(code);
     return text;
-}""", """std::string compile(const std::string& source) { return source; }  // Switch: bytecode already, from tools/luauc""")
+}""", """const std::string& compile(const std::string& source) { return source; }  // Switch: bytecode already (tools/luauc)""")
+swap("const std::string& source) {\n    const std::string code = compile(source);\n",
+     "const std::string& source) {\n    const std::string& code = compile(source);\n")
+
+# The module's own heap is small (Lua's memory is the game's): a library's bytecode loads from where it is, not a copy
+swap("    if (lib && found != end) source.assign(found->source, found->size);\n",
+     "    if (lib && found != end) {}  // Switch: loaded from the library's own bytes, below\n")
+swap("    const bool good = load_chunk(T, lib ? name : mod + \"/\" + path, source) && traced_pcall(T, 0, 1) == LUA_OK;\n",
+     "    const bool good = (lib ? luau_load(T, (\"=\" + name).c_str(), found->source, found->size, 0) == 0\n"
+     "                           : load_chunk(T, mod + \"/\" + path, source)) && traced_pcall(T, 0, 1) == LUA_OK;\n")
 
 swap("""std::filesystem::path path_of(const mk_state* s, const std::string& path) {
     const std::string full = std::string(s->host.mods_dir) + "/" + path;
@@ -78,6 +87,24 @@ swap("""    std::error_code ec;
         return false;
     }
     return true;""", """    return true;  // Switch: tools/luauc checked them""")
+
+# Lua's memory comes from the game's own heap (a real Switch leaves the module's .bss too little room): host.cpp's
+swap("""    if (!size) {
+        std::free(p);
+        return nullptr;
+    }
+    const ModUse* use = s->current ? s->current->mod : nullptr;""", """    if (!size) {
+        mkswitch::lua_free(p, before);
+        return nullptr;
+    }
+    const ModUse* use = s->current ? s->current->mod : nullptr;""")
+swap("""        s->refused = true;
+        return nullptr;
+    }
+    return std::realloc(p, size);""", """        s->refused = true;
+        return nullptr;
+    }
+    return mkswitch::lua_realloc(p, before, size);""")
 
 for left in ("std::filesystem", "std::ifstream", "std::istringstream", "std::this_thread", "std::thread::", "thread_local",
              "std::mutex", "luau_compile", "steady_clock"):
