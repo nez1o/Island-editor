@@ -74,12 +74,7 @@ return function(apps)
     -- ---- in the list --------------------------------------------------------------------------------------------
 
     -- Room for `more` entries after the game's: its array is made larger only when it has to be
-    local told = false
     local function makeRoom(sequence, more)
-        if not told then
-            told = true
-            print(`phone: {sequence.count} apps of the game's, room for {sequence.capacity}`)
-        end
         local needed = sequence.count + more
         if sequence.capacity < needed then
             local made = mem.alloc(needed * 8)
@@ -100,6 +95,7 @@ return function(apps)
     end
 
     local appearing
+    local told -- what the log says of the list
 
     types.MenuDeviceSeq.enterAppear:before(function(sequence)
         appearing = sequence
@@ -133,7 +129,13 @@ return function(apps)
             sequence.entries[sequence.count] = entry
             sequence.count += 1
         end
-        config.pages = math.min((sequence.count - 1) // PER_PAGE + 1, pager.pageCapacity)
+        local pages = (sequence.count - 1) // PER_PAGE + 1
+        config.pages = math.min(pages, pager.pageCapacity)
+        local said = `{sequence.count - #wanted} + {#wanted}/{sequence.capacity}/{pages}/{pager.pageCapacity}`
+        if said ~= told then -- (once, and when it changes)
+            told = said
+            print(`phone: {sequence.count - #wanted} apps of the game's and {#wanted} of ours (room for {sequence.capacity}), {pages} pages of the {pager.pageCapacity} it can have`)
+        end
     end)
 
     -- No red dot nor "new" on ours (the game's would be read past its own)
