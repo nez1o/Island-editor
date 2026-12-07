@@ -19,7 +19,7 @@ local DEFAULTS = { -- the original's (g_Features), but unlocking (it is for good
     level4 = true, slumberTerraform = false, nearTrees = false, slumberWeather = true, phoneApp = true,
     fastTerraform = true, terraformSpeed = 60, slumberHud = true, islandEditor = true, unlockAll = false,
     cliffStack = true, terraformAnywhere = true, editorTerraform = true, fencesAnywhere = true,
-    decorate = true, cheapBridges = true, -- this port's own
+    decorate = true, cheapBridges = true, noCollision = false, -- this port's own
 }
 
 local function value(name)
@@ -224,6 +224,7 @@ require("./hud")(state) -- (first: its + runs before the D-pad's Slumber bit of 
 local rules = require("./rules")(state)
 local terraformRows = require("./terraform")(state)
 local editorRows, openEditor = require("./editor")(state)
+local collisionRow = require("./collision")(state)
 
 -- The original's rows, in its order (k_AppText, the speed after "Faster terraforming"), then this port's own
 local rows = {
@@ -258,6 +259,7 @@ local rows = {
     switch("fencesAnywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)."),
     switch("decorate", "Decorate any house", "Everyone can decorate any house, also with others on the island."),
     switch("cheapBridges", "1-bell bridges & inclines", "Bridge and incline kits cost 1 bell at Resident Services."),
+    collisionRow,
 }
 
 local menu = makeMenu(rows)
