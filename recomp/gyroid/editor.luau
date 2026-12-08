@@ -113,7 +113,6 @@ return function(state)
     local function editorUp()
         return editing and live(layout)
     end
-    state.editing = editorUp -- (for walk through anything)
 
     function ed.layout()
         return if editorUp() then layout else 0
@@ -424,8 +423,6 @@ return function(state)
     -- left 12 / up 13 / right 14 / down 15, left stick 16-19): the buttons to hide from the game, or true for all of
     -- them and the sticks
     local handlers, padHeld, swallowed = {}, 0, 0
-    local pads = {} -- what each controller holds, for the other features (walk through anything's L and R)
-    state.pads = pads
     function ed.onPad(f)
         table.insert(handlers, f)
     end
@@ -443,25 +440,6 @@ return function(state)
         table.insert(feeds, { mask = mask, from = now + from, to = now + to, wait = 2, hold = 2 })
     end
 
-    -- the samples of a read without `hide`, with `add`, and with the sticks still if `sticks`
-    local function rewrite(first, hide, add, sticks)
-        local keep = bit32.bnot(hide)
-        for k = 0, BLOCKS - 1 do
-            local b = first + k * BLOCK
-            for s = 0, SAMPLES - 1 do
-                local at = b + s * SAMPLE + 8
-                local v = mem.read("u32", at)
-                if v ~= 0 or add ~= 0 then
-                    mem.write("u32", at, bit32.bor(bit32.band(v, keep), add))
-                end
-                if sticks then
-                    mem.write("u64", at + 8, 0)
-                    mem.write("u64", at + 16, 0)
-                end
-            end
-        end
-    end
-
     game.hook(game.base + NPAD_CALC, "v(plllllll)", function(original, device, ...)
         original(device, ...)
         if device == 0 then
@@ -474,13 +452,8 @@ return function(state)
         end
         local pressed = bit32.band(now, bit32.bnot(padHeld))
         padHeld = now
-        pads[device] = now
-        local others = if state.hidePad then state.hidePad(now) else 0 -- (walk through anything's L and R)
         if not editorUp() or not editorMap() or closing then
             swallowed = 0
-            if others ~= 0 then
-                rewrite(first, others, 0, false)
-            end
             return
         end
         local hide, sticks = 0, false
@@ -493,7 +466,7 @@ return function(state)
             end
         end
         swallowed = bit32.band(swallowed, now)
-        hide = bit32.bor(hide, swallowed, others)
+        hide = bit32.bor(hide, swallowed)
         local add, clock = 0, os.clock()
         for i = #feeds, 1, -1 do
             local f = feeds[i]
@@ -509,7 +482,21 @@ return function(state)
         if hide == 0 and add == 0 then
             return
         end
-        rewrite(first, hide, add, sticks)
+        local keep = bit32.bnot(hide)
+        for k = 0, BLOCKS - 1 do
+            local b = first + k * BLOCK
+            for s = 0, SAMPLES - 1 do
+                local at = b + s * SAMPLE + 8
+                local v = mem.read("u32", at)
+                if v ~= 0 or add ~= 0 then
+                    mem.write("u32", at, bit32.bor(bit32.band(v, keep), add))
+                end
+                if sticks then
+                    mem.write("u64", at + 8, 0)
+                    mem.write("u64", at + 16, 0)
+                end
+            end
+        end
     end)
 
     -- B in the cursor mode closes the editor; in one of its menus it only closes the menu (the game's closing warp
