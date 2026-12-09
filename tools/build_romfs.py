@@ -7,6 +7,7 @@
 #   EventFlow/Player_ConstructionLicenseApp.bfevfl
 #       - both Island Designer menus (201 idle / 205 building) get a "Slumber settings." choice
 #       - new entry point "SlumberApp" (started by the phone app) opens the same menu directly
+#       - the app's own checks for visitors, playing online and someone else's island answer as in the game
 #       - the submenu toggles island flags "cLand:SLT_<key>"; the subsdk8 module intercepts
 #         those flag reads/writes and flips the matching feature (see main.cpp)
 #   Layout/LMenuDeviceBtn.Nin_NX_NVN.zs   the phone app icon (see phone_icon.py), same file size
@@ -213,6 +214,13 @@ def build_flow():
     ef = evfl.EventFlow(); ef.read(open(BASE_FLOW, 'rb').read())
     fc = ef.flowchart
     ev = {e.name: e for e in fc.events}
+    # The app's own refusals stay as in the game: with visitors, while connected to others, and on someone
+    # else's island. (A base flow with the old decorate-with-visitors edits gets the game's answers back.)
+    game = evfl.EventFlow(); game.read(open(os.path.join(ROMFS, 'EventFlow', 'Player_ConstructionLicenseApp.bfevfl'), 'rb').read())
+    for e in game.flowchart.events:
+        q = getattr(e.data, 'actor_query', None)
+        if q is not None and q.v.v in ('EventFlowQueryNetHasVisitor', 'EventFlowQueryNetIsConnected', 'EventFlowQueryIsMyVillage'):
+            ev[e.name].data.cases = {k: evfl.util.make_index(ev[t.v.name]) for k, t in e.data.cases.items()}
     actors = {a.identifier.name: a for a in fc.actors}
     sysa, player = actors['EventFlowSystemActor'], actors['Player']
     def act_of(a, name): return [x for x in a.actions if x.v == name][0]
