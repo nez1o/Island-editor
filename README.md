@@ -32,6 +32,13 @@ and `log.txt` says why.
 | `cliff_stack` | The cliff tool stacks a cliff on a flush edge, instantly, with solid walls |
 | `slumber_terraform`, `terraform_near_trees` | Experimental, off by default |
 
+## Playing with others
+
+The editor changes islands, so it stays out of other people's. While you play with others, local or online, as
+host or as visitor, every switch is off and both phone apps leave the phone. They come back once you play alone
+again. The Island Designer app keeps the game's own rules: it can't be used with visitors around, while online,
+or on someone else's island.
+
 ## Install (players)
 
 Download the zip from **[Releases](../../releases)** and follow its README:
@@ -41,6 +48,9 @@ Download the zip from **[Releases](../../releases)** and follow its README:
 - **Ryujinx:** right-click the game > *Open Mods Directory*, and copy the mod folder in.
 
 If the game hangs on the loading screen in an emulator, check that the emulator's GDB stub / debugger is off.
+
+Updating from v0.80 or older: also delete `atmosphere/exefs_patches/ACNH_MultiplayerDecorationUnlock` from the SD
+card (emulators: the `ACNH_MultiplayerDecorationUnlock` mod folder). Releases no longer include it.
 
 ## Build (developers)
 
@@ -73,8 +83,8 @@ python tools/build_romfs.py <your RomFS dir> <your Player_ConstructionLicenseApp
 - Atmosphère, as a reference.
 - [Inter](https://rsms.me/inter) by Rasmus Andersson (SIL Open Font License 1.1), the font of the Slumber
   app screen (rendered to bitmaps in `app_font.inc`).
-- The release zip also ships two third-party exefs patches, *ACNH_PlaceAnywhere* and
-  *ACNH_MultiplayerDecorationUnlock*; all credit for those goes to their authors.
+- The release zip also ships a third-party exefs patch, *ACNH_PlaceAnywhere*; all credit for it goes to its
+  authors.
 
 ## License
 

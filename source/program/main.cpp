@@ -198,6 +198,20 @@ namespace sl {
         return false;
     }
 
+    /* ---- playing with others ----
+       While the game is connected to others, local or online, as host or as visitor, every switch is off (and
+       the apps leave the phone): the editor changes islands, and other people's islands aren't ours to change.
+       "Connected" is the game's own answer, as its event query NetIsConnected (0xf6fa78) reads it: the session
+       manager's state is 2 or more. The watch thread looks once a second. */
+    constexpr u32 SessionMgrPtr = 0x527d558;   /* pointer to the session manager */
+    constexpr u32 SessionState  = 0x80;        /* its connection state (u32) */
+    static std::atomic<bool> s_Together{false};   /* set by the watch thread, read on the game thread too */
+
+    static bool WithOthers() {
+        const u8* mgr = *reinterpret_cast<const u8* const*>(exl::util::modules::GetTargetOffset(SessionMgrPtr));
+        return mgr && *reinterpret_cast<const u32*>(mgr + SessionState) >= 2;
+    }
+
     static void SetKeepWeather(bool keep) {
         Mem m;
         u32 cur = *m.Ro(KeepWeather);
@@ -4072,8 +4086,10 @@ namespace sl {
     }
 
     static void ApplyAll() {
-        for (size_t i = 0; i < FeatureCount; i++)
-            if (g_Features[i].wanted != g_Features[i].applied) SetFeature(g_Features[i], g_Features[i].wanted);
+        for (size_t i = 0; i < FeatureCount; i++) {
+            bool want = g_Features[i].wanted && !s_Together;   /* (with others: all off) */
+            if (want != g_Features[i].applied) SetFeature(g_Features[i], want);
+        }
     }
 
     /* ---- in-game menu: island flags named "SLT_<key>" (Island Designer app > Slumber settings) ---- */
@@ -4087,7 +4103,7 @@ namespace sl {
 
     static void SetFromMenu(Feature& f, bool on) {
         f.wanted = on;
-        SetFeature(f, on);
+        SetFeature(f, on && !s_Together);
         WriteDefaultToggles();  /* saves the current choices */
     }
 
@@ -4514,7 +4530,14 @@ namespace sl {
             }
             FlushLog();
             if (s_AppSave.exchange(false)) WriteDefaultToggles();   /* changes made in the Slumber app */
-            if (ReadToggles()) ApplyAll();
+            bool changed = ReadToggles();
+            bool together = WithOthers();
+            if (together != s_Together) {
+                s_Together = together;
+                Log("%s", together ? "with others: every switch is off until you play alone" : "playing alone: the switches are back");
+                changed = true;
+            }
+            if (changed) ApplyAll();
             /* The real table is filled during boot; keep the terraforming copy in sync. */
             for (size_t i = 0; i < FeatureCount; i++)
                 if (g_Features[i].applied && strcmp(g_Features[i].key, "slumber_terraform") == 0) RefreshTerraformTable();
@@ -4534,7 +4557,7 @@ namespace sl {
             nn::fs::CreateFile(LogPath, 0);
             s_SdReady = true;
         }
-        Log("SlumberToggle v0.80-etf37 - main base %lx", exl::util::modules::GetTargetStart());
+        Log("SlumberToggle v0.81 - main base %lx", exl::util::modules::GetTargetStart());
 
         Log("Slumber app screen: NVN hook %s, %d controller hooks, allocator %s",
             g_AppNvnHook ? "on" : "MISSING", g_AppNpadHooks, g_AppAlloc ? "found" : "MISSING");
