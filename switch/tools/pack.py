@@ -3,7 +3,8 @@ all in module/romfs/modkit/mods.bin, which goes in the mod's RomFS (host.cpp rea
 the game runs: in the module it would take its room from the game's heaps). The module itself gets
 module/source/program/files.s: the RomFS sizes (below).
 usage: python tools/pack.py [pack.json]
-pack.json: {"libs": {"<require name>": "<file.luau>", ...}, "mods": ["<mod folder>", ...]}, paths from switch-lua/.
+pack.json: {"libs": {"<require name>": "<file.luau>", ...}, "mods": ["<mod folder>", ...]}, paths from switch-lua/;
+optional "exclude": ["<mod>/<file.luau>", ...] (files left out) and "out": "<mods.bin path>".
 A mod's romfs/ folder is not built in (Atmosphere's LayeredFS serves it), but the most each of its files can need of the
 game's resource heaps is: the game's ResourceSizeTable has only a few hundred bytes to spare, so host.cpp answers the
 game's size lookup for them (as the PC recomp's games/acnh/resource_sizes.cpp)."""
@@ -284,6 +285,8 @@ for folder in config["mods"]:
             if not file.endswith(".luau"):
                 continue
             name = os.path.relpath(os.path.join(at, file), folder).replace(os.sep, "/")
+            if f"{mod}/{name}" in config.get("exclude", []):  # (pack-gyroid-public.json: the private build's file)
+                continue
             target = os.path.join(out_dir, "mods", mod, name[:-len(".luau")] + ".luauc")
             compile_file(os.path.join(at, file), target)
             entries.append((f"mods/{mod}/{name}", 0, target, 0))
@@ -330,7 +333,7 @@ for k, (name, kind, target, _) in enumerate(files):
     blobs += data + b"\0" * (-len(data) % 16)
 blob = struct.pack("<Q", len(files)) + b"".join(table) + names
 blob += b"\0" * (at - len(blob)) + blobs
-mods_bin = os.path.join(root, "module", "romfs", "modkit", "mods.bin")
+mods_bin = os.path.join(root, config.get("out", "module/romfs/modkit/mods.bin"))
 os.makedirs(os.path.dirname(mods_bin), exist_ok=True)
 open(mods_bin, "wb").write(blob)
 

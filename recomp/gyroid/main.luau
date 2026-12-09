@@ -19,7 +19,7 @@ local DEFAULTS = { -- the original's (g_Features), but unlocking (it is for good
     level4 = true, slumberTerraform = false, nearTrees = false, slumberWeather = true, phoneApp = true,
     fastTerraform = true, terraformSpeed = 60, slumberHud = true, islandEditor = true, unlockAll = false,
     cliffStack = true, terraformAnywhere = true, editorTerraform = true, fencesAnywhere = true,
-    decorate = true, cheapBridges = true, noCollision = false, -- this port's own
+    decorate = true, cheapBridges = true, -- this port's own
 }
 
 local function value(name)
@@ -30,8 +30,38 @@ local function value(name)
     return v
 end
 
+-- ---- public and private builds -------------------------------------------------------------------------------------
+-- The shared (public) build keeps every switch off while you play with others, local or online, as host or visitor:
+-- Gyroid changes islands, and someone else's island isn't ours to change. "With others" is the game's own answer, as
+-- its event query NetIsConnected (main+0xf6fa78) gives it: its session manager's state is 2 or more. (The author's
+-- own build, which is never shared, keeps everything on.)
+local PRIVATE = (function()
+    local ok, yes = pcall(require, "./private")
+    return ok and yes == true
+end)()
+local SESSION_MGR, CONNECTION = 0x527d558, 0x80 -- the session manager (an instance pointer), its state
+local together = false -- (public build) with others now, looked at once a frame
+
+local function withOthers()
+    local mgr = mem.read("u64", game.base + SESSION_MGR)
+    return mgr ~= 0 and mem.read("u32", mgr + CONNECTION) >= 2 -- (none yet at the boot: alone)
+end
+
+print(`Gyroid: the {if PRIVATE then "private" else "public"} build`)
+if not PRIVATE then
+    local known = nil
+    game.onFrame(function()
+        local ok, yes = pcall(withOthers)
+        together = not ok or yes -- (an answer that can't be read counts as with others)
+        if together ~= known then
+            known = together
+            print(if together then "with others: Gyroid's switches are off until you play alone" else "playing alone: Gyroid's switches are on")
+        end
+    end)
+end
+
 local function on(name)
-    return value(name) == true
+    return not together and value(name) == true
 end
 
 local function set(name, v)
@@ -224,7 +254,6 @@ require("./hud")(state) -- (first: its + runs before the D-pad's Slumber bit of 
 local rules = require("./rules")(state)
 local terraformRows = require("./terraform")(state)
 local editorRows, openEditor = require("./editor")(state)
-local collisionRow = require("./collision")(state)
 
 -- The original's rows, in its order (k_AppText, the speed after "Faster terraforming"), then this port's own
 local rows = {
@@ -259,7 +288,6 @@ local rows = {
     switch("fencesAnywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)."),
     switch("decorate", "Decorate any house", "Everyone can decorate any house, also with others on the island."),
     switch("cheapBridges", "1-bell bridges & inclines", "Bridge and incline kits cost 1 bell at Resident Services."),
-    collisionRow,
 }
 
 local menu = makeMenu(rows)
