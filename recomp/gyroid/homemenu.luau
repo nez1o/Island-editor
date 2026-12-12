@@ -432,10 +432,14 @@ return function(ed)
     local camera, zoom, offset = 0, nil, nil
     -- the editor camera's zoom (a blend of presets, a Vec3 back): kept as it was before the menu
     hook(0x7cfa20, "V(pp)", function(original, owner, params)
-        if owner ~= 0 and ed.turnCamera and ed.layout() ~= 0 and ed.map() then
+        local ours = owner ~= 0 and params ~= 0 and ed.turnCamera ~= nil and ed.layout() ~= 0 and ed.map()
+        if ours then
             ed.turnCamera(ptr(owner + 8)) -- its turn (camera.luau), just before this reads it
         end
         local v = original(owner, params)
+        if ours and not ed.spawnBusy() then
+            ed.shapeCamera(params) -- its zoom and angle (camera.luau), in what this filled
+        end
         if owner == 0 or not ed.map() then
             return v
         end

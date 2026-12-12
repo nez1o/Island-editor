@@ -1,88 +1,378 @@
--- Island editor: how the right stick turns its camera, a choice in Gyroid's menu ("Editor camera").
---   Smooth   the game's own: hold the stick left / right and the camera goes round the cursor
---   Snap 90  each push turns it a quarter (held, it turns again after 0.6 s, then every 0.4 s)
---   Snap 45  the same by eighths
--- The edit camera adds a turn of its own to its angle (camera +0x315d4, a u32 where 2^32 is a whole turn; its zoom
--- 0x7cfa20 reads it at 0x7cff50), which the game moves with the stick's left / right; the editor's cursor goes by it
--- too (0x13cd7ec: up stays away from you). For a snap, Gyroid writes the turn just before the zoom reads it
--- (homemenu.luau's hook) and the game doesn't get the stick's left / right. Each opening starts from the game's turn,
--- set on the nearest step; on closing the turn goes back to 0, for the game's other cameras.
-local CAMERA_VTABLE, TURN = 0x4820860, 0x315d4 -- CameraGame; its turn
+-- The island editor's camera, with a panel of its own inside the editor: press the right stick in to open it, and B
+-- or the right stick again to close it. Up / down picks a row, left / right changes it, A turns the style or resets.
+--   Zoom     40 to 200%: the camera's distance over this. The right stick pushed up / down zooms too, any time in the
+--            editor (the game does nothing with it there).
+--   Angle    10 to 85 degrees, or top-down: how steeply it looks down (the game's is 50; past 90 it turns over).
+--   Turning  Smooth: the game's own, the right stick held left / right (about 120 degrees a second, kept where it is
+--            left). Snap 90 / Snap 45: each push turns it a quarter / an eighth, eased; held, again after 0.6 s, then
+--            every 0.4 s.
+--   Reset    the game's view: 100%, its angle, facing north.
+-- How: the editor camera's delegate (0x7cfa20, hooked in homemenu.luau) fills the camera's settings each frame: the
+-- pitch at +0 (a u32 of a whole turn), the yaw at +4, the distance at +0x20 (5 at the game's zoom). Before it runs, the
+-- turn it adds to the yaw is CameraGame +0x315d4, which the editor's cursor also follows (up stays away from you);
+-- after it, Zoom and Angle change the distance and pitch it gave, so nothing of the game's is kept. The turn is put
+-- back to north as the editor closes. Settings are kept: editorZoom, editorAngle (0: the game's), editorCamera.
+local screen = require("@acnh/screen")
+local pill = require("./pill")
+
+local CAMERA_VTABLE, TURN = 0x4820860, 0x315d4
+local PITCH, DISTANCE = 0x0, 0x20 -- in the settings the delegate fills
 local WHOLE = 2 ^ 32
-local STEPS = { nil, 1 / 4, 1 / 8 } -- by style: a push's turn
-local DEAD, PUSH = 0.3, 0.6 -- the stick: let go below, a push from (of its range)
-local FIRST, REPEAT = 0.6, 0.4 -- held: seconds to the next step, then between steps
-local EASE = 14 -- how fast a snap reaches its step (1 - e^(-EASE t) of the way)
+local STYLES, STEPS = { "Smooth", "Snap 90", "Snap 45" }, { nil, 1 / 4, 1 / 8 }
+local DEAD, PUSH = 0.3, 0.6 -- the right stick: at rest under, pushed over
+local FIRST, REPEAT = 0.6, 0.4 -- a snap held: the next step after, then each
+local EASE = 14 -- how fast the camera follows a change (1 / seconds)
+local ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, ZOOM_RATE = 40, 200, 10, 1.7 -- percent; the stick held: x1.7 a second
+local ANGLE_MIN, ANGLE_MAX, ANGLE_STEP, TOP_DOWN, GAME_ANGLE = 10, 85, 5, 89.5, 50 -- degrees
+
+local R3, A, B = 0x20, 0x1, 0x2
+local UP, DOWN, LEFT, RIGHT = 0x22000, 0x88000, 0x11000, 0x44000 -- the D-pad's or the left stick's
+local NAV_FIRST, NAV_REPEAT = 0.35, 0.09
+local HINT_AFTER = 1.5 -- seconds into the first editor of a session: the pill that says how to open the panel
+
+-- the panel: Gyroid's menu's look (menu.luau), small, at the left under the editor's D-pad guide
+local S = 1.5
+local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 40 * S, 48 * S, 6 * S, 30 * S, 34 * S
+local RADIUS, BORDER = 18 * S, 2 * S
+local ROWS = 4
+local PH = HEAD + PAD + ROWS * ROW + PAD + HELP + FOOT
+local CX, CY = -960 + 40 * S + PW / 2, 540 - 360 - PH / 2
+local C = {
+    border = { 150, 116, 74 }, bg = { 250, 244, 226 }, header = { 98, 184, 104 }, title = { 255, 255, 255 },
+    text = { 114, 90, 62 }, dim = { 160, 138, 106 }, select = { 255, 226, 100 }, selectEdge = { 242, 192, 58 },
+    line = { 236, 226, 200 }, value = { 242, 140, 66 }, arrow = { 255, 226, 190 }, footer = { 242, 232, 206 },
+    key = { 114, 90, 62 }, white = { 255, 255, 255 },
+}
+
+-- A box's middle from its top left corner and size, in the panel (whose middle is 0, 0, up is more)
+local function at(left, top, width, height)
+    return left + width / 2 - PW / 2, PH / 2 - (top + height / 2)
+end
 
 return function(state, ed)
-    local angle, target = 0.0, 0.0 -- turns
-    local last = nil -- os.clock() of the last frame turned, nil before the first of an opening
-    local pushedAt, wait = nil, 0 -- when the stick last made a step (nil once let go), the time to the next
-    local camera, written = 0, false -- the camera the turn was written to; a turn is on it
-
     local function style()
         local s = state.value("editorCamera")
         return if s == 2 or s == 3 then s else 1
+    end
+    local function angleSetting() -- 0: the game's
+        local a = tonumber(state.value("editorAngle")) or 0
+        return if a > 0 then math.clamp(a, ANGLE_MIN, TOP_DOWN) else 0
+    end
+
+    local zoom = math.clamp(tonumber(state.value("editorZoom")) or 100, ZOOM_MIN, ZOOM_MAX) -- live: the stick moves it
+    local zoomMoved = false
+    local shownZoom, shownAngle = nil, nil -- what the camera has now, easing to the settings
+    local gameAngle = GAME_ANGLE -- the delegate's own pitch, as it last gave it
+
+    local function angleTarget()
+        local a = angleSetting()
+        return if a > 0 then a else gameAngle
     end
 
     local function liveCamera(c)
         return c ~= 0 and mem.read("u64", c) == game.base + CAMERA_VTABLE
     end
-
     local function write(c, turns)
         mem.write("u32", c + TURN, math.floor((turns % 1) * WHOLE) % WHOLE)
     end
 
-    -- each frame of the edit camera, before it reads its turn (homemenu.luau)
+    -- ---- the turn, before the delegate reads it ------------------------------------------------------------------
+
+    local angle, target = 0.0, 0.0 -- in turns
+    local last, lastStyle = nil, nil
+    local pushedAt, wait = nil, 0
+    local camera, written, homing = 0, false, false
+
     function ed.turnCamera(c)
         local s = style()
-        local free = ed.layout() ~= 0 and not ed.spawnBusy() -- (no build menu over it: that one gets the stick)
+        local free = ed.layout() ~= 0 and not ed.spawnBusy()
         ed.hideTurnStick(s ~= 1 and free)
-        if s == 1 or not liveCamera(c) then
+        if not liveCamera(c) then
             return
         end
-        local step = STEPS[s]
         local now = os.clock()
-        if not last then -- the game's turn on the nearest step
-            angle = math.round(mem.read("u32", c + TURN) / WHOLE / step) * step
-            target = angle
-        end
         local dt = if last then math.clamp(now - last, 0, 0.25) else 0
         last = now
-        local x = ed.turnStick() / 32767
-        if not free or math.abs(x) < DEAD then
-            pushedAt = nil
-        elseif math.abs(x) > PUSH and (not pushedAt or now - pushedAt >= wait) then
-            target = math.round(target / step) * step + math.sign(x) * step -- (right: the game's way)
-            wait = if pushedAt then REPEAT else FIRST
-            pushedAt = now
+        local turn = mem.read("u32", c + TURN) / WHOLE
+        if s ~= lastStyle then -- (and as the editor opens) from where the camera is
+            lastStyle, pushedAt = s, nil
+            angle = turn
+            target = if s == 1 then turn else math.round(turn / STEPS[s]) * STEPS[s]
+        end
+        if s == 1 then
+            if not homing then
+                return -- the game's own
+            end
+            angle, target = turn, math.round(turn)
+        else
+            local step = STEPS[s]
+            local x = ed.turnStick() / 32767
+            if homing then
+                homing, target = false, math.round(angle)
+            elseif not free or math.abs(x) < DEAD then
+                pushedAt = nil
+            elseif math.abs(x) > PUSH and (not pushedAt or now - pushedAt >= wait) then
+                target = math.round(target / step) * step + math.sign(x) * step
+                wait = if pushedAt then REPEAT else FIRST
+                pushedAt = now
+            end
         end
         local gap = target - angle
         angle = if math.abs(gap) < 0.001 then target else angle + gap * (1 - math.exp(-EASE * dt))
+        if angle == target then
+            homing = false
+        end
         camera, written = c, true
         write(c, angle)
     end
 
-    game.onFrame(function()
-        if ed.layout() ~= 0 then
-            return
+    -- ---- zoom and angle, in what the delegate gave ---------------------------------------------------------------
+
+    function ed.shapeCamera(params)
+        local pitch = mem.read("u32", params + PITCH) / WHOLE * 360
+        gameAngle = if pitch > 180 then pitch - 360 else pitch
+        local z, a = shownZoom or zoom, shownAngle or angleTarget()
+        if math.abs(z - 100) > 0.05 then
+            mem.write("f32", params + DISTANCE, mem.read("f32", params + DISTANCE) * 100 / z)
         end
-        -- not in the editor (closed, or not opened yet): the next opening starts afresh, and no turn is left behind
-        last, pushedAt = nil, nil
-        ed.hideTurnStick(false)
-        if written then
-            written = false
-            if liveCamera(camera) then
-                write(camera, 0)
+        if math.abs(a - gameAngle) > 0.01 then
+            mem.write("u32", params + PITCH, math.floor((a / 360 % 1) * WHOLE) % WHOLE)
+        end
+    end
+
+    -- ---- the panel ---------------------------------------------------------------------------------------------------
+
+    local function setZoom(z)
+        zoom = math.clamp(z, ZOOM_MIN, ZOOM_MAX)
+        state.set("editorZoom", math.round(zoom))
+    end
+    local function stepZoom(d)
+        local z = math.round(zoom * 100) / 100
+        setZoom(if d > 0 then math.floor(z / ZOOM_STEP) * ZOOM_STEP + ZOOM_STEP
+            else math.ceil(z / ZOOM_STEP) * ZOOM_STEP - ZOOM_STEP)
+    end
+    local function stepAngle(d)
+        local a = angleSetting()
+        local game = math.round(gameAngle)
+        if a == 0 then
+            a = game
+        end
+        if d > 0 then
+            a = if a >= ANGLE_MAX then TOP_DOWN else math.min(math.floor(a / ANGLE_STEP) * ANGLE_STEP + ANGLE_STEP, ANGLE_MAX)
+        else
+            a = if a > ANGLE_MAX then ANGLE_MAX else math.max(math.ceil(a / ANGLE_STEP) * ANGLE_STEP - ANGLE_STEP, ANGLE_MIN)
+        end
+        state.set("editorAngle", if a == game then 0 else a)
+    end
+    local function stepStyle(d)
+        state.set("editorCamera", (style() - 1 + d) % #STYLES + 1)
+    end
+
+    local rows = {
+        {
+            label = "Zoom", help = "The right stick's up / down zooms too.",
+            text = function() return `{math.round(zoom)}%` end, change = stepZoom,
+        },
+        {
+            label = "Angle", help = "Higher looks down more steeply.",
+            text = function()
+                local a = angleSetting()
+                if a >= TOP_DOWN then
+                    return "Top-down"
+                end
+                return `{if a > 0 then a else math.round(gameAngle)}°`
+            end,
+            change = stepAngle,
+        },
+        {
+            label = "Turning", help = "Snap 90 / 45: one step per push.",
+            text = function() return STYLES[style()] end, change = stepStyle, press = function() stepStyle(1) end,
+        },
+        {
+            label = "Reset camera", help = "The game's own view, facing north.",
+            press = function()
+                setZoom(100)
+                state.set("editorAngle", 0)
+                homing = true
+            end,
+        },
+    }
+
+    local sel = 1
+    local function build(root)
+        local g = root:group({ x = CX, y = CY })
+        g:panel({ width = PW, height = PH, radius = RADIUS, color = C.border })
+        g:panel({ width = PW - 2 * BORDER, height = PH - 2 * BORDER, radius = RADIUS - BORDER, color = C.bg })
+
+        -- header: the rounded top, then square to its foot
+        local inner = PW - 2 * BORDER
+        local hx, hy = at(BORDER, BORDER, inner, 2 * RADIUS)
+        g:panel({ x = hx, y = hy, width = inner, height = 2 * RADIUS, radius = RADIUS - BORDER, color = C.header })
+        local bx, by = at(BORDER, RADIUS, inner, HEAD - RADIUS)
+        g:rect({ x = bx, y = by, width = inner, height = HEAD - RADIUS, color = C.header })
+        local tx, ty = at(22 * S, 0, 300 * S, HEAD)
+        g:text("Camera", { x = tx, y = ty, width = 300 * S, size = 38, align = "left", color = C.title })
+
+        -- the rows: the yellow cursor, a line between rows, the label, its value or the A key
+        local rowLeft, rowWidth = PAD + 2 * S, PW - 2 * PAD - 4 * S
+        for i, row in rows do
+            local top = HEAD + PAD + (i - 1) * ROW
+            local isSel = function() return sel == i end
+            local rx, ry = at(rowLeft, top + 2 * S, rowWidth, ROW - 4 * S)
+            g:panel({ x = rx, y = ry, width = rowWidth, height = ROW - 4 * S, radius = 12 * S, color = C.selectEdge, visible = isSel })
+            g:panel({ x = rx, y = ry, width = rowWidth - 2 * BORDER, height = ROW - 4 * S - 2 * BORDER, radius = 12 * S - BORDER,
+                color = C.select, visible = isSel })
+            if i < #rows then
+                local lx, ly = at(20 * S, top + ROW - 1, PW - 40 * S, 2)
+                g:rect({ x = lx, y = ly, width = PW - 40 * S, height = 2, color = C.line,
+                    visible = function() return sel ~= i and sel ~= i + 1 end })
+            end
+            local nx, ny = at(22 * S, top, 170 * S, ROW)
+            g:text(row.label, { x = nx, y = ny, width = 170 * S, size = 30, align = "left", color = C.text })
+            if row.text then
+                local cw = 150 * S
+                local vx, vy = at(PW - 18 * S - cw, top + (ROW - 26 * S) / 2, cw, 26 * S)
+                g:panel({ x = vx, y = vy, width = cw, height = 26 * S, radius = 13 * S, color = C.value })
+                g:text(row.text, { x = vx, y = vy, width = cw - 40 * S, size = 26, align = "center", color = C.white, room = 16 })
+                g:text("<", { x = vx - cw / 2 + 14 * S, y = vy, width = 20 * S, size = 26, align = "center", color = C.arrow, visible = isSel })
+                g:text(">", { x = vx + cw / 2 - 14 * S, y = vy, width = 20 * S, size = 26, align = "center", color = C.arrow, visible = isSel })
+            else
+                local kw = 22 * S
+                local kx, ky = at(PW - 18 * S - kw, top + (ROW - 22 * S) / 2, kw, 22 * S)
+                g:panel({ x = kx, y = ky, width = kw, height = 22 * S, radius = 11 * S, color = C.key, visible = isSel })
+                g:text("A", { x = kx, y = ky, width = kw, size = 22, align = "center", color = C.white, visible = isSel })
             end
         end
+
+        -- the help of the row picked (one line: a text that changes doesn't wrap)
+        local px, py = at(22 * S, HEAD + PAD + ROWS * ROW + PAD, PW - 44 * S, HELP)
+        g:text(function() return rows[sel].help end,
+            { x = px, y = py, width = PW - 44 * S, size = 22, align = "left", color = C.dim, room = 48 })
+
+        -- the footer: its keys, right to left
+        local fx, fy = at(BORDER, PH - FOOT, inner, FOOT - RADIUS)
+        g:rect({ x = fx, y = fy, width = inner, height = FOOT - RADIUS, color = C.footer })
+        local ox, oy = at(BORDER, PH - BORDER - 2 * RADIUS, inner, 2 * RADIUS)
+        g:panel({ x = ox, y = oy, width = inner, height = 2 * RADIUS, radius = RADIUS - BORDER, color = C.footer })
+        local mid = PH - FOOT / 2 - BORDER / 2
+        local x = PW - 18 * S
+        local function key(letter, what, wide)
+            local tw = #what * 11 + 6
+            x -= tw
+            local wx, wy = at(x, mid - 12, tw, 24)
+            g:text(what, { x = wx, y = wy, width = tw, size = 24, align = "left", color = C.text })
+            local kw = math.max(22 * S, (wide or 1) * 14 + 15)
+            x -= 6 * S + kw
+            local kx, ky = at(x, mid - 11 * S, kw, 22 * S)
+            g:panel({ x = kx, y = ky, width = kw, height = 22 * S, radius = 11 * S, color = C.key })
+            g:text(letter, { x = kx, y = ky, width = kw, size = 22, align = "center", color = C.white })
+            x -= 18 * S
+        end
+        key("B", "Close")
+        key("<>", "Change", 2)
+    end
+
+    local panel = screen.new({ passive = true, fade = 0.12, build = build })
+    local navKey, navAt, navWait = nil, 0, 0
+
+    function ed.cameraPicked() -- the panel's row picked, while it is open (for tests)
+        return if ed.cameraOpen then sel else nil
+    end
+
+    local function openPanel()
+        ed.cameraOpen, sel, navKey = true, 1, nil
+        ed.later(function() panel:open() end)
+    end
+    local function closePanel()
+        ed.cameraOpen = false
+        ed.later(function() panel:close() end)
+    end
+
+    local function move(key)
+        if key == UP then
+            sel = (sel - 2) % #rows + 1
+        elseif key == DOWN then
+            sel = sel % #rows + 1
+        elseif rows[sel].change then
+            rows[sel].change(if key == RIGHT then 1 else -1)
+        end
+    end
+
+    ed.onPad(function(pressed, held)
+        if not ed.cameraOpen then
+            if bit32.btest(pressed, R3) and ed.idle() and not ed.spawnBusy() then
+                openPanel()
+                return true
+            end
+            return 0
+        end
+        if bit32.btest(pressed, bit32.bor(B, R3)) then
+            closePanel()
+            ed.swallow(held) -- (what is still held isn't a new press for the game)
+            return true
+        end
+        if bit32.btest(pressed, A) and rows[sel].press then
+            rows[sel].press()
+        end
+        local key = if bit32.btest(held, UP) then UP elseif bit32.btest(held, DOWN) then DOWN
+            elseif bit32.btest(held, LEFT) then LEFT elseif bit32.btest(held, RIGHT) then RIGHT else nil
+        local now = os.clock()
+        if key ~= navKey then
+            navKey, navAt, navWait = key, now, NAV_FIRST
+            if key then
+                move(key)
+            end
+        elseif key and now - navAt >= navWait then
+            navAt, navWait = now, NAV_REPEAT
+            move(key)
+        end
+        return "keepRight" -- (the right stick still turns and zooms, to see the change)
     end)
 
-    return {
-        label = "Editor camera",
-        help = "Smooth: hold the right stick. Snap 90 / 45: a step per push.", -- (one line: it doesn't wrap)
-        choices = { "Smooth", "Snap 90", "Snap 45" },
-        get = function() return style() end,
-        set = function(value) state.set("editorCamera", value) end,
-    }
+    -- ---- each frame: the stick's zoom, the easing, and what goes as the editor closes ------------------------------
+
+    local lastFrame, openedAt, hinted = nil, nil, false
+    game.onFrame(function()
+        local now = os.clock()
+        local dt = if lastFrame then math.clamp(now - lastFrame, 0, 0.25) else 0
+        lastFrame = now
+        if ed.layout() == 0 then
+            if ed.cameraOpen then
+                closePanel()
+            end
+            last, lastStyle, pushedAt, homing, openedAt = nil, nil, nil, false, nil
+            shownZoom, shownAngle = nil, nil
+            ed.hideTurnStick(false)
+            if written then
+                written = false
+                if liveCamera(camera) then
+                    write(camera, 0)
+                end
+            end
+            return
+        end
+        openedAt = openedAt or now
+        if not hinted and now - openedAt > HINT_AFTER and ed.idle() then
+            hinted = true
+            pill("Press the right stick for camera options")
+        end
+        if ed.cameraOpen and ed.spawnBusy() then
+            closePanel()
+        end
+
+        -- the right stick up / down zooms: up closer
+        local y, x = ed.zoomStick() / 32767, ed.turnStick() / 32767
+        if math.abs(y) > DEAD and math.abs(y) > math.abs(x) and not ed.spawnBusy() then
+            zoom = math.clamp(zoom * ZOOM_RATE ^ (y * dt), ZOOM_MIN, ZOOM_MAX)
+            zoomMoved = true
+        elseif zoomMoved then
+            zoomMoved = false
+            state.set("editorZoom", math.round(zoom))
+        end
+
+        local k = 1 - math.exp(-EASE * dt)
+        shownZoom = if shownZoom then shownZoom + (zoom - shownZoom) * k else zoom
+        local a = angleTarget()
+        shownAngle = if shownAngle then shownAngle + (a - shownAngle) * k else a
+    end)
 end

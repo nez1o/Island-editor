@@ -137,10 +137,10 @@ return function(state)
         return editorUp() and os.clock() - cursorAt < 0.15
     end
 
-    -- our own menus and modes: the build menu, terraforming
-    ed.menuOpen, ed.tfMode = false, false
+    -- our own menus and modes: the build menu, terraforming, the camera's panel (camera.luau)
+    ed.menuOpen, ed.tfMode, ed.cameraOpen = false, false, false
     function ed.busy()
-        return ed.menuOpen or ed.tfMode
+        return ed.menuOpen or ed.tfMode or ed.cameraOpen
     end
 
     -- Our buttons go only with the editor's plain cursor. Its hover also runs with its fence tool (+, state +0x3c0 =
@@ -419,19 +419,23 @@ return function(state)
     end
 
     -- ---- the controller ----------------------------------------------------------------------------------------------
-    -- f(pressed, held) each read, buttons as the Switch's (A 0, B 1, X 2, Y 3, L 6, R 7, ZL 8, ZR 9, + 10, - 11, D-pad
-    -- left 12 / up 13 / right 14 / down 15, left stick 16-19): the buttons to hide from the game, or true for all of
-    -- them and the sticks
+    -- f(pressed, held) each read, buttons as the Switch's (A 0, B 1, X 2, Y 3, left / right stick pressed 4 / 5, L 6,
+    -- R 7, ZL 8, ZR 9, + 10, - 11, D-pad left 12 / up 13 / right 14 / down 15, left stick 16-19): the buttons to hide
+    -- from the game, true for all of them and the sticks, or "keepRight" for all but the right stick (which still turns
+    -- and zooms the camera)
     local handlers, padHeld, swallowed = {}, 0, 0
     function ed.onPad(f)
         table.insert(handlers, f)
     end
 
-    -- the right stick's left / right (-32767..32767, the controller pushed furthest) while the editor is up, for the
-    -- camera's turning (camera.luau), and kept from the game while Gyroid turns the camera
-    local turnStick, turnHidden = 0, false
+    -- the right stick's left / right and up / down (-32767..32767, the controller pushed furthest) while the editor is
+    -- up, for the camera's turning and zoom (camera.luau); its left / right is kept from the game while Gyroid turns
+    local turnStick, zoomStick, turnHidden = 0, 0, false
     function ed.turnStick()
         return turnStick
+    end
+    function ed.zoomStick()
+        return zoomStick
     end
     function ed.hideTurnStick(yes)
         turnHidden = yes
@@ -463,14 +467,18 @@ return function(state)
         local pressed = bit32.band(now, bit32.bnot(padHeld))
         padHeld = now
         if not editorUp() or not editorMap() or closing then
-            swallowed, turnStick = 0, 0
+            swallowed, turnStick, zoomStick = 0, 0, 0
             return
         end
-        turnStick = 0
+        turnStick, zoomStick = 0, 0
         for k = 0, BLOCKS - 1 do -- (the newest sample of each)
             local x = mem.read("s32", first + k * BLOCK + 0x18)
             if math.abs(x) > math.abs(turnStick) then
                 turnStick = x
+            end
+            local y = mem.read("s32", first + k * BLOCK + 0x1c)
+            if math.abs(y) > math.abs(zoomStick) then
+                zoomStick = y
             end
         end
         if turnHidden and turnStick ~= 0 then
@@ -480,11 +488,13 @@ return function(state)
                 end
             end
         end
-        local hide, sticks = 0, false
+        local hide, sticks, leftStick = 0, false, false
         for _, f in handlers do
             local h = f(pressed, now)
             if h == true then
                 hide, sticks = 0xffffffff, true
+            elseif h == "keepRight" then
+                hide, leftStick = 0xffffffff, true
             elseif h and h ~= 0 then
                 hide = bit32.bor(hide, h)
             end
@@ -515,8 +525,10 @@ return function(state)
                 if v ~= 0 or add ~= 0 then
                     mem.write("u32", at, bit32.bor(bit32.band(v, keep), add))
                 end
-                if sticks then
+                if sticks or leftStick then
                     mem.write("u64", at + 8, 0)
+                end
+                if sticks then
                     mem.write("u64", at + 16, 0)
                 end
             end
@@ -959,7 +971,7 @@ return function(state)
     require("./structures")(ed)
     require("./homemenu")(ed)
     require("./editterra")(ed)
-    local cameraRow = require("./camera")(state, ed)
+    require("./camera")(state, ed)
 
     local function open() -- what the app does (also for tests)
         pending = true
@@ -972,6 +984,5 @@ return function(state)
             get = function() return state.on("islandEditor") end,
             set = function(value) state.set("islandEditor", value) end,
         },
-        cameraRow,
     }, open, ed
 end
