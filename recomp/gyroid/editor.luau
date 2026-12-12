@@ -137,10 +137,11 @@ return function(state)
         return editorUp() and os.clock() - cursorAt < 0.15
     end
 
-    -- our own menus and modes: the build menu, terraforming, the camera's panel (camera.luau)
-    ed.menuOpen, ed.tfMode, ed.cameraOpen = false, false, false
+    -- our own menus and modes: the build menu, terraforming, the camera's panel (camera.luau), a villager carried
+    -- (villagers.luau)
+    ed.menuOpen, ed.tfMode, ed.cameraOpen, ed.villagerHeld = false, false, false, false
     function ed.busy()
-        return ed.menuOpen or ed.tfMode or ed.cameraOpen
+        return ed.menuOpen or ed.tfMode or ed.cameraOpen or ed.villagerHeld
     end
 
     -- Our buttons go only with the editor's plain cursor. Its hover also runs with its fence tool (+, state +0x3c0 =
@@ -430,9 +431,12 @@ return function(state)
 
     -- the right stick's left / right and up / down (-32767..32767, the controller pushed furthest) while the editor is
     -- up, for the camera's turning and zoom (camera.luau); its left / right is kept from the game while Gyroid turns
-    local turnStick, zoomStick, turnHidden = 0, 0, false
+    local turnStick, zoomStick, moveStick, turnHidden = 0, 0, 0, false
     function ed.turnStick()
         return turnStick
+    end
+    function ed.moveStick() -- the left stick, how far it is pushed (0..32767)
+        return moveStick
     end
     function ed.zoomStick()
         return zoomStick
@@ -467,11 +471,13 @@ return function(state)
         local pressed = bit32.band(now, bit32.bnot(padHeld))
         padHeld = now
         if not editorUp() or not editorMap() or closing then
-            swallowed, turnStick, zoomStick = 0, 0, 0
+            swallowed, turnStick, zoomStick, moveStick = 0, 0, 0, 0
             return
         end
-        turnStick, zoomStick = 0, 0
+        turnStick, zoomStick, moveStick = 0, 0, 0
         for k = 0, BLOCKS - 1 do -- (the newest sample of each)
+            moveStick = math.max(moveStick, math.abs(mem.read("s32", first + k * BLOCK + 0x10)),
+                math.abs(mem.read("s32", first + k * BLOCK + 0x14)))
             local x = mem.read("s32", first + k * BLOCK + 0x18)
             if math.abs(x) > math.abs(turnStick) then
                 turnStick = x
@@ -972,6 +978,7 @@ return function(state)
     require("./homemenu")(ed)
     require("./editterra")(ed)
     require("./camera")(state, ed)
+    require("./villagers")(ed)
 
     local function open() -- what the app does (also for tests)
         pending = true

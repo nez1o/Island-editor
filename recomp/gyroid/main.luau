@@ -19,7 +19,7 @@ local DEFAULTS = { -- the original's (g_Features), but unlocking (it is for good
     level4 = true, slumberTerraform = false, nearTrees = false, slumberWeather = true, phoneApp = true,
     fastTerraform = true, terraformSpeed = 60, slumberHud = true, islandEditor = true, unlockAll = false,
     cliffStack = true, terraformAnywhere = true, editorTerraform = true, fencesAnywhere = true,
-    decorate = true, cheapBridges = true, editorCamera = 1, editorZoom = 100, editorAngle = 0, -- this port's own
+    decorate = true, cheapBridges = true, editorCamera = 1, editorZoom = 100, editorAngle = 0, editorCursorSpeed = 100, -- this port's own
 }
 
 local function value(name)

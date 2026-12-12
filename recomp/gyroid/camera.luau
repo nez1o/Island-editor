@@ -6,12 +6,16 @@
 --   Turning  Smooth: the game's own, the right stick held left / right (about 120 degrees a second, kept where it is
 --            left). Snap 90 / Snap 45: each push turns it a quarter / an eighth, eased; held, again after 0.6 s, then
 --            every 0.4 s.
+--   Cursor speed  50 to 300%: how fast the editor's cursor goes. The cursor's move (in 0x13ce120) keeps where it was
+--            at +0xa30 and adds the frame's move to +0xa3c, then calls 0x13ce4e0 (its bounds and the rest): just
+--            before that, the move is scaled (not the snap to the middle of a square when the stick is let go).
 --   Reset    the game's view: 100%, its angle, facing north.
 -- How: the editor camera's delegate (0x7cfa20, hooked in homemenu.luau) fills the camera's settings each frame: the
 -- pitch at +0 (a u32 of a whole turn), the yaw at +4, the distance at +0x20 (5 at the game's zoom). Before it runs, the
 -- turn it adds to the yaw is CameraGame +0x315d4, which the editor's cursor also follows (up stays away from you);
 -- after it, Zoom and Angle change the distance and pitch it gave, so nothing of the game's is kept. The turn is put
--- back to north as the editor closes. Settings are kept: editorZoom, editorAngle (0: the game's), editorCamera.
+-- back to north as the editor closes. Settings are kept: editorZoom, editorAngle (0: the game's), editorCamera,
+-- editorCursorSpeed.
 local screen = require("@acnh/screen")
 local pill = require("./pill")
 
@@ -24,17 +28,21 @@ local FIRST, REPEAT = 0.6, 0.4 -- a snap held: the next step after, then each
 local EASE = 14 -- how fast the camera follows a change (1 / seconds)
 local ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, ZOOM_RATE = 40, 200, 10, 1.7 -- percent; the stick held: x1.7 a second
 local ANGLE_MIN, ANGLE_MAX, ANGLE_STEP, TOP_DOWN, GAME_ANGLE = 10, 85, 5, 89.5, 50 -- degrees
+local SPEED_MIN, SPEED_MAX, SPEED_STEP = 50, 300, 25 -- the cursor's, percent
+local CURSOR, PREVIOUS, AFTER_MOVE = 0xa3c, 0xa30, 0x13ce4e0 -- in the editor's layout; what its cursor's move calls
+local MOVING = 0.25 -- the left stick pushed over this: the cursor moves (else the game puts it in its square's middle)
 
 local R3, A, B = 0x20, 0x1, 0x2
 local UP, DOWN, LEFT, RIGHT = 0x22000, 0x88000, 0x11000, 0x44000 -- the D-pad's or the left stick's
 local NAV_FIRST, NAV_REPEAT = 0.35, 0.09
 local HINT_AFTER = 1.5 -- seconds into the first editor of a session: the pill that says how to open the panel
+local TITLE, HINT = "Camera & cursor", "Press the right stick for camera and cursor options"
 
 -- the panel: Gyroid's menu's look (menu.luau), small, at the left under the editor's D-pad guide
 local S = 1.5
 local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 40 * S, 48 * S, 6 * S, 30 * S, 34 * S
 local RADIUS, BORDER = 18 * S, 2 * S
-local ROWS = 4
+local ROWS = 5
 local PH = HEAD + PAD + ROWS * ROW + PAD + HELP + FOOT
 local CX, CY = -960 + 40 * S + PW / 2, 540 - 360 - PH / 2
 local C = {
@@ -167,6 +175,29 @@ return function(state, ed)
     local function stepStyle(d)
         state.set("editorCamera", (style() - 1 + d) % #STYLES + 1)
     end
+    local function cursorSpeed()
+        return math.clamp(tonumber(state.value("editorCursorSpeed")) or 100, SPEED_MIN, SPEED_MAX)
+    end
+    local function stepSpeed(d)
+        state.set("editorCursorSpeed", math.clamp(cursorSpeed() + d * SPEED_STEP, SPEED_MIN, SPEED_MAX))
+    end
+
+    -- the cursor's speed: its move this frame, scaled before the game keeps it in bounds
+    game.hook(game.base + AFTER_MOVE, "v(p)", function(original, layout)
+        local k = cursorSpeed() / 100
+        if k ~= 1 and layout ~= 0 and layout == ed.layout() and ed.moveStick() / 32767 > MOVING then
+            local px, pz = mem.read("f32", layout + PREVIOUS), mem.read("f32", layout + PREVIOUS + 8)
+            local x, z = mem.read("f32", layout + CURSOR), mem.read("f32", layout + CURSOR + 8)
+            local dx, dz = x - px, z - pz
+            local d2 = dx * dx + dz * dz
+            local centred = math.abs((x - 5) % 10) < 0.001 and math.abs((z - 5) % 10) < 0.001
+            if d2 > 1e-8 and d2 < 400 and not centred then
+                mem.write("f32", layout + CURSOR, px + dx * k)
+                mem.write("f32", layout + CURSOR + 8, pz + dz * k)
+            end
+        end
+        return original(layout)
+    end)
 
     local rows = {
         {
@@ -187,6 +218,10 @@ return function(state, ed)
         {
             label = "Turning", help = "Snap 90 / 45: one step per push.",
             text = function() return STYLES[style()] end, change = stepStyle, press = function() stepStyle(1) end,
+        },
+        {
+            label = "Cursor speed", help = "How fast the cursor moves.",
+            text = function() return `{cursorSpeed()}%` end, change = stepSpeed,
         },
         {
             label = "Reset camera", help = "The game's own view, facing north.",
@@ -211,7 +246,7 @@ return function(state, ed)
         local bx, by = at(BORDER, RADIUS, inner, HEAD - RADIUS)
         g:rect({ x = bx, y = by, width = inner, height = HEAD - RADIUS, color = C.header })
         local tx, ty = at(22 * S, 0, 300 * S, HEAD)
-        g:text("Camera", { x = tx, y = ty, width = 300 * S, size = 38, align = "left", color = C.title })
+        g:text(TITLE, { x = tx, y = ty, width = 300 * S, size = 38, align = "left", color = C.title })
 
         -- the rows: the yellow cursor, a line between rows, the label, its value or the A key
         local rowLeft, rowWidth = PAD + 2 * S, PW - 2 * PAD - 4 * S
@@ -354,7 +389,7 @@ return function(state, ed)
         openedAt = openedAt or now
         if not hinted and now - openedAt > HINT_AFTER and ed.idle() then
             hinted = true
-            pill("Press the right stick for camera options")
+            pill(HINT)
         end
         if ed.cameraOpen and ed.spawnBusy() then
             closePanel()
