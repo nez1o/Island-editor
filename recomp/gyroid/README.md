@@ -7,6 +7,7 @@ Both phone apps come after the game's own apps in the NookPhone (none of the gam
 - **Gyroid's menu** (phone app): the island switches, decorate any house, 1-bell bridges and inclines, unlock everything, and weather.
 - **Island Editor** (phone app): the outdoor editor on the main island, items anywhere, move houses and shops, place, turn, resize and remove bridges, inclines and shops.
   - D-pad left opens the build menu.
+  - The right stick turns the camera: Smooth (the game's own) or Snap 90 / Snap 45 steps, picked under Editor camera in Gyroid's menu.
   - D-pad down turns terraforming on or off; + cycles Cliffs / Waterscaping / Waterfall.
   - Cliffs: A raises a tile a level and Y lowers it (hold to paint). Cliffs stack right on each other's edges, up to level 4 with level-4 cliffs on; tall drops get full walls down to the ground.
 - **Rules**: trees, rugs, partitions, fences and terraforming anywhere, level 4, instant bridges, and the Slumber HUD.

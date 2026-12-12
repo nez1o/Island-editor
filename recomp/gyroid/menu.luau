@@ -286,7 +286,10 @@ return function(rows, options)
                     end
                 end,
                 onPress = function()
-                    if not isNumber then
+                    if row.choices then -- the next choice, round to the first
+                        row.set(row.get() % #row.choices + 1)
+                        changed()
+                    elseif not isNumber then
                         row.set(not row.get())
                         changed()
                     end

@@ -427,6 +427,16 @@ return function(state)
         table.insert(handlers, f)
     end
 
+    -- the right stick's left / right (-32767..32767, the controller pushed furthest) while the editor is up, for the
+    -- camera's turning (camera.luau), and kept from the game while Gyroid turns the camera
+    local turnStick, turnHidden = 0, false
+    function ed.turnStick()
+        return turnStick
+    end
+    function ed.hideTurnStick(yes)
+        turnHidden = yes
+    end
+
     -- buttons hidden until they are let go (held as a menu or a mode ends: the game would take them as new presses)
     function ed.swallow(mask)
         swallowed = bit32.bor(swallowed, mask)
@@ -453,8 +463,22 @@ return function(state)
         local pressed = bit32.band(now, bit32.bnot(padHeld))
         padHeld = now
         if not editorUp() or not editorMap() or closing then
-            swallowed = 0
+            swallowed, turnStick = 0, 0
             return
+        end
+        turnStick = 0
+        for k = 0, BLOCKS - 1 do -- (the newest sample of each)
+            local x = mem.read("s32", first + k * BLOCK + 0x18)
+            if math.abs(x) > math.abs(turnStick) then
+                turnStick = x
+            end
+        end
+        if turnHidden and turnStick ~= 0 then
+            for k = 0, BLOCKS - 1 do
+                for s = 0, SAMPLES - 1 do
+                    mem.write("s32", first + k * BLOCK + s * SAMPLE + 0x18, 0)
+                end
+            end
         end
         local hide, sticks = 0, false
         for _, f in handlers do
@@ -935,6 +959,7 @@ return function(state)
     require("./structures")(ed)
     require("./homemenu")(ed)
     require("./editterra")(ed)
+    local cameraRow = require("./camera")(state, ed)
 
     local function open() -- what the app does (also for tests)
         pending = true
@@ -947,5 +972,6 @@ return function(state)
             get = function() return state.on("islandEditor") end,
             set = function(value) state.set("islandEditor", value) end,
         },
+        cameraRow,
     }, open, ed
 end
