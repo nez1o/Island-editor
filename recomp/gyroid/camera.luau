@@ -80,7 +80,7 @@ return function(state, ed)
 
     return {
         label = "Editor camera",
-        help = "How the right stick turns the island editor's camera. Smooth: the game's own, hold it left or right. Snap 90: each push turns it a quarter. Snap 45: an eighth.",
+        help = "Smooth: hold the right stick. Snap 90 / 45: a step per push.", -- (one line: it doesn't wrap)
         choices = { "Smooth", "Snap 90", "Snap 45" },
         get = function() return style() end,
         set = function(value) state.set("editorCamera", value) end,
