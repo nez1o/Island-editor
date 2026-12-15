@@ -1,13 +1,13 @@
 {
     "libs": {
-        "struct": "../../ProjectDodo-preview/modkit/lib/struct.luau",
-        "acnh": "../../ProjectDodo-preview/modkit/games/acnh/acnh.luau",
-        "acnh/ui": "../../ProjectDodo-preview/modkit/games/acnh/ui.luau",
-        "acnh/phone": "../../ProjectDodo-preview/modkit/games/acnh/phone.luau",
-        "acnh/_keyboard": "../../ProjectDodo-preview/modkit/games/acnh/keyboard.luau",
-        "acnh/screen": "../../ProjectDodo-preview/modkit/games/acnh/screen.luau",
-        "acnh/tables": "../../ProjectDodo-preview/modkit/games/acnh/tables.luau",
-        "acnh/types-3.0.3": "../../ProjectDodo-preview/modkit/games/acnh/types-3.0.3.luau"
+        "struct": "../../Horizons/modkit/lib/struct.luau",
+        "acnh": "../../Horizons/modkit/acnh/acnh.luau",
+        "acnh/ui": "../../Horizons/modkit/acnh/ui.luau",
+        "acnh/phone": "../../Horizons/modkit/acnh/phone.luau",
+        "acnh/_keyboard": "../../Horizons/modkit/acnh/keyboard.luau",
+        "acnh/screen": "../../Horizons/modkit/acnh/screen.luau",
+        "acnh/tables": "../../Horizons/modkit/acnh/tables.luau",
+        "acnh/types-3.0.3": "../../Horizons/modkit/acnh/types-3.0.3.luau"
     },
     "mods": ["mods/hello"]
 }

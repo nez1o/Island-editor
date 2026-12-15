@@ -1,7 +1,7 @@
 -- The Gyroid's menu and the Island Editor: two apps of their own in the NookPhone, after the game's, none of whose apps
 -- they take (and none of the game's files changed). The phone lists those of the game's apps that are unlocked (ids up
 -- to 17; 16 at most at once: no Nook Miles once Nook Miles+ is, one of DIY Recipes and DIY Recipes+), 9 a page: with
--- ours 18, two pages. As Project Dodo's phone.luau does for its apps (ids from 100; ours are from 200): room in the list
+-- ours 18, two pages. As modkit's phone.luau does for its apps (ids from 100; ours are from 200): room in the list
 -- when there is too little, ours appended before the pager shows it (while their switch is on), the phone's title their
 -- names. A button shows its app's frame of the "Type" animation (showPage sets it from a read-only table by id): ours 4
 -- (old Critterpedia's, which no app has now: the cursor's orange tile), under a tile of their own colour and their own

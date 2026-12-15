@@ -1,4 +1,4 @@
-"""Builds the mods for the module: each .luau file to bytecode with tools/luauc.exe (the console has no Luau compiler),
+"""Builds the mods for the module: each .luau file to bytecode with tools/luauc (the console has no Luau compiler),
 all in module/romfs/modkit/mods.bin, which goes in the mod's RomFS (host.cpp reads it as content:/modkit/mods.bin once
 the game runs: in the module it would take its room from the game's heaps). The module itself gets
 module/source/program/files.s: the RomFS sizes (below).
@@ -7,7 +7,7 @@ pack.json: {"libs": {"<require name>": "<file.luau>", ...}, "mods": ["<mod folde
 optional "exclude": ["<mod>/<file.luau>", ...] (files left out) and "out": "<mods.bin path>".
 A mod's romfs/ folder is not built in (Atmosphere's LayeredFS serves it), but the most each of its files can need of the
 game's resource heaps is: the game's ResourceSizeTable has only a few hundred bytes to spare, so host.cpp answers the
-game's size lookup for them (as the PC recomp's games/acnh/resource_sizes.cpp)."""
+game's size lookup for them (as Project Horizons' acnh/resource_sizes.cpp)."""
 import json
 import os
 import struct
@@ -19,7 +19,7 @@ import zstandard
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 config = json.load(open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "pack.json"), encoding="utf-8"))
 out_dir = os.path.join(root, "module", "bytecode")
-luauc = os.path.join(root, "tools", "luauc.exe")
+luauc = os.path.join(root, "tools", "luauc.exe" if os.name == "nt" else "luauc")
 entries = []  # (name, kind, bytecode file, size): kind 0 a mod's file, 1 a library, 2 a mod to load (in this order),
 # 3 a RomFS file's resource size (no data)
 
@@ -33,7 +33,7 @@ def u32(d, at):
 
 
 def sarc_files(d):
-    """(name, start, end) of each file of a SARC archive, or None (Project Dodo's nookkit.cpp sarc_files)"""
+    """(name, start, end) of each file of a SARC archive, or None (Project Horizons' runtime/src/nookkit.cpp sarc_files)"""
     if len(d) < 0x14 or d[:4] != b"SARC" or d[6] != 0xFF or d[7] != 0xFE:
         return None
     hlen, data_off = u16(d, 4), u32(d, 0xC)
@@ -61,7 +61,7 @@ def sarc_files(d):
 
 
 def resource_size(name, data):
-    """The most a RomFS file can use of the heap the game makes for it: Project Dodo's nookkit::resource_size (the
+    """The most a RomFS file can use of the heap the game makes for it: Project Horizons' nookkit::resource_size (the
     overheads of NookKit's rstb, each at its largest; for models, their FRES contents too)"""
     d = zstandard.ZstdDecompressor().stream_reader(data).read() if data[:4] == b"\x28\xb5\x2f\xfd" else data
     size = ((len(d) + 31) & ~31) + 0x2430  # the archive, its resource objects, a load alignment of 0x2000
@@ -123,7 +123,7 @@ def compile_file(source, target):
         sys.exit(done.stderr.strip() or f"luauc failed on {source}")
 
 
-# What the console needs changed in Project Dodo's libraries, each found exactly once (else this stops and says which)
+# What the console needs changed in modkit's libraries, each found exactly once (else this stops and says which)
 SCREEN_HEAP = (
     """local function makeHeap(sequences)
     local parent = roomOf(sequences)

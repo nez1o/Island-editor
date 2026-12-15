@@ -39,6 +39,13 @@ host or as visitor, every switch is off and both phone apps leave the phone. The
 again. The Island Designer app keeps the game's own rules: it can't be used with visitors around, while online,
 or on someone else's island.
 
+## Project Horizons (PC) and the Luau version
+
+[`recomp/gyroid`](recomp/gyroid) is Island Editor as one Luau mod, *Gyroid's menu*, for
+[Project Horizons](https://github.com/ProjectHorizons/Horizons), the PC port of ACNH 3.0.3. Download the
+`Gyroid-Horizons` zip from **[Releases](../../releases)** and import it from the launcher's **Mods** row (or copy
+its `gyroid` folder into the game folder's `mods/`), then turn it on. [`switch/`](switch) runs the same mod on a Switch.
+
 ## Install (players)
 
 Download the zip from **[Releases](../../releases)** and follow its README:

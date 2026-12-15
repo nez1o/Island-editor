@@ -1,10 +1,10 @@
 # The Island Editor's phone app icon for the Luau port (recomp/gyroid/phoneapps.luau): pixel art in the style of the
 # Gyroid's menu icon (32x32 cells of 4 px, the game's brown ink round the figure), a palm-tree island with a pencil
 # that scribbles while the palm sways, drawn over the app's sea-teal tile by the module. FRAMES pictures of 0.2 s, as
-# the gyroid's hop. Writes 128x128 PNGs <out>_<n>.png; Project Dodo's modkit/tools/icon.py makes each the game's icon
+# the gyroid's hop. Writes 128x128 PNGs <out>_<n>.png; Project Horizons' modkit/tools/icon.py makes each the game's icon
 # file:
 #   python tools/editor_app_icon.py island_editor
-#   python <ProjectDodo>/modkit/tools/icon.py island_editor_<n>.png <romfs> <mod folder> IslandEditorApp_<n>
+#   python <Horizons>/modkit/tools/icon.py island_editor_<n>.png <romfs> <mod folder> IslandEditorApp_<n>
 import sys
 from PIL import Image
 

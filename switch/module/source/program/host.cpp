@@ -1,4 +1,4 @@
-// modkit's host on the Switch: Project Dodo's Luau mods in the running game, from an exlaunch module. As the recomp's
+// modkit's host on the Switch: Project Horizons' Luau mods in the running game, from an exlaunch module. As the recomp's
 // host (runtime/src/mods.cpp), with the game's own memory and threads: guest addresses are the console's.
 // The mods' bytecode is a RomFS file, modkit/mods.bin (tools/pack.py makes it and files.s); hooks go through stubs.s.
 #include <atomic>

@@ -1,10 +1,10 @@
 # Gyroid (Luau) on the Switch
 
-Runs Project Dodo's Luau mods, here the gyroid port of Island Editor (`../recomp/gyroid`), in the real game on a
+Runs [Project Horizons](https://github.com/ProjectHorizons/Horizons)' Luau mods, here the gyroid port of Island Editor (`../recomp/gyroid`), in the real game on a
 Switch (Atmosphere) or in an emulator. **ACNH 3.0.3 only.**
 
-It is an exlaunch module (`subsdk9`) holding the Luau VM and Project Dodo's modkit, the same mod runtime the PC
-recomp has. The mods are compiled to Luau bytecode on the PC, into `romfs/modkit/mods.bin`.
+It is an exlaunch module (`subsdk9`) holding the Luau VM and Project Horizons' modkit, the same mod runtime the PC
+port has. The mods are compiled to Luau bytecode on the PC, into `romfs/modkit/mods.bin`.
 
 ## Install (release zip)
 
@@ -18,18 +18,19 @@ What the mods print goes to `sd:/modkit/log.txt` (and to an emulator's log).
 
 ## Build
 
-Needs devkitPro (devkitA64), Python 3, zig (for the compiler tool), a Project Dodo checkout with the Luau modkit
-(`../../ProjectDodo-preview`, Nycolazs/ProjectDodo#114) and Luau 0.748's source in `third_party/luau`.
+Needs devkitPro (devkitA64), Python 3, zig (for the compiler tool), a Project Horizons checkout
+(`../../Horizons`) and Luau 0.748's source in `third_party/luau`.
 
 1. The compiler: `zig c++ -O2 -std=c++17 -target x86_64-windows-gnu -I$L/Compiler/include -I$L/Ast/include
    -I$L/Common/include -I$L/Bytecode/include -o tools/luauc.exe tools/luauc.cpp $L/Compiler/src/*.cpp
-   $L/Ast/src/*.cpp $L/Common/src/*.cpp $L/Bytecode/src/*.cpp` with `L=third_party/luau`.
+   $L/Ast/src/*.cpp $L/Common/src/*.cpp $L/Bytecode/src/*.cpp` with `L=third_party/luau`. On Linux or macOS, build `tools/luauc` the
+   same way with `g++` (no `-target`).
 2. The mods and libraries to bytecode: `python tools/pack.py pack-gyroid.json` (writes `module/romfs/modkit/mods.bin`
    and `module/source/program/files.s`).
 3. `make` in `module/` (from a path without spaces). Out: `module/deploy/subsdk9` and `main.npdm`. The mod is these
    two in `exefs/`, and in `romfs/`: `modkit/mods.bin` and the mods' own RomFS files.
 
-`tools/port_modkit.py` makes `module/source/modkit/modkit.cpp` from Project Dodo's `modkit/src/modkit.cpp` (no
+`tools/port_modkit.py` makes `module/source/modkit/modkit.cpp` from Project Horizons' `modkit/src/modkit.cpp` (no
 threads, files or exceptions on the Switch); run it again when the modkit changes.
 
 ## How it works
@@ -39,7 +40,7 @@ threads, files or exceptions on the Switch); run it again when the modkit change
   `onFrame` runs on the game's main thread, from its controller reads.
 - Resource sizes: the game makes a heap for each RomFS file of the size its ResourceSizeTable gives, and that table
   has only a few hundred bytes to spare (a bigger one crashes the boot). So no table is shipped: `pack.py` measures
-  what each of a mod's RomFS files can need (Project Dodo's formula) and the module answers the table's lookup with
+  what each of a mod's RomFS files can need (Project Horizons' formula) and the module answers the table's lookup with
   it, only ever raising the game's own size.
 - Memory: the game gives its heap all the memory the code leaves, so whatever the module takes, the game loses (32 MB
   of module memory crashed a Switch's boot: AppStaticHeap, a fixed 2015 MB, no longer fit in the task heap cOthers).
@@ -63,4 +64,4 @@ Not yet on the Switch: mod settings and `game.data` are not saved between boots.
 ## Licenses
 
 exlaunch and this module: GPL-2.0 (the repository's `LICENSE`). Luau: MIT (`module/source/luau/LICENSE.txt`).
-Project Dodo's modkit and its acnh libraries, built in as bytecode: MIT (`module/source/modkit/LICENSE`).
+Project Horizons' modkit and its acnh libraries, built in as bytecode: MIT (`module/source/modkit/LICENSE`).

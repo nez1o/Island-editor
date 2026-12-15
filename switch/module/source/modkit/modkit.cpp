@@ -1,4 +1,4 @@
-// Made by switch-lua/tools/port_modkit.py from Project Dodo's modkit/src/modkit.cpp: change that one, or the script.
+// Made by switch-lua/tools/port_modkit.py from Project Horizons' modkit/src/modkit.cpp: change that one, or the script.
 // The mod loader: one Luau state, each mod in its own sandboxed thread, and the API the mods see (mem, game, ui).
 #include "modkit.h"
 
@@ -273,7 +273,12 @@ void interrupt(lua_State* L, int gc) {
         lua_gc(L, LUA_GCCOLLECT, 0);
         if (lua_totalbytes(L, use->category) > s->host.memory) luaL_error(L, "more than %d MB in use", int(s->host.memory >> 20));
     }
-    if (Clock::now() <= s->current->deadline) return;
+    // Luau calls this at every loop back edge and call: reading the clock each time was ~3% of the game thread with
+    // mods on. Every 256th call is still microseconds apart. Once late, every call, so that an error the mod's own
+    // pcall caught is raised again outside it.
+    static uint32_t calls = 0;
+    if (++calls % 256 || Clock::now() <= s->current->deadline) return;
+    calls = 255;
 
     lua_checkstack(L, 4);
     luaL_error(L, "ran for too long");

@@ -1,6 +1,6 @@
-# Island Editor for Project Dodo (Luau)
+# Island Editor for Project Horizons (Luau)
 
-Island Editor ported to Project Dodo, the PC recompilation of ACNH 3.0.3, as one Luau mod (`gyroid`). It needs a Project Dodo build with Luau mods (Nycolazs/ProjectDodo#114).
+Island Editor ported to [Project Horizons](https://github.com/ProjectHorizons/Horizons), the PC port of ACNH 3.0.3, as one Luau mod (`gyroid`).
 
 ## What's in it
 Both phone apps come after the game's own apps in the NookPhone (none of the game's apps is replaced), each with its own tile and animated icon.
@@ -18,9 +18,9 @@ Both phone apps come after the game's own apps in the NookPhone (none of the gam
 Gyroid changes islands, so it stays out of other people's. While you play with others, local or online, as host or as visitor, all of its switches are off and its two apps leave the phone. They come back once you play alone again.
 
 ## Install
-1. Copy `gyroid/` into the game folder's `mods/` folder.
-2. Add its `romfs/` folder (see below).
-3. In `config.ini`, under `[game]`, set `mods = gyroid`.
+Import the release zip from the launcher's **Mods** row and turn it on. Or by hand:
+1. Copy `gyroid/` (with its `romfs/`, see below) into the game folder's `mods/` folder.
+2. In `config.ini`, under `[game]`, set `mods = gyroid`.
 
 ## romfs
 The game files this mod uses (layouts, messages, icons and the Slumber HUD stage edit) aren't in git, like everywhere else in this repo. Copy `romfs/` from an installed copy of this mod, or build it from your own dump with the `tools/` scripts.

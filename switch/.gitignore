@@ -5,6 +5,7 @@ module/bytecode/
 module/*.elf
 module/source/program/files.s
 tools/*.exe
+tools/luauc
 tools/*.pdb
 
 # Luau's full source (only tools/luauc.exe needs it) and the hidden Eden test bed (keys, saves): never commit

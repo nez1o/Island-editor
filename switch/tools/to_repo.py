@@ -42,13 +42,13 @@ for name in ["README.md", ".gitignore"]:
     if os.path.exists(os.path.join(root, name)):
         shutil.copy2(os.path.join(root, name), os.path.join(target, name))
 
-# The licenses of what is built in: Luau's VM (MIT) and Project Dodo's modkit (MIT)
+# The licenses of what is built in: Luau's VM (MIT) and Project Horizons' modkit (MIT)
 shutil.copy2(os.path.join(root, "third_party", "luau", "LICENSE.txt"), os.path.join(target, "module", "source", "luau", "LICENSE.txt"))
-shutil.copy2(os.path.join(game, "ProjectDodo-preview", "LICENSE"), os.path.join(target, "module", "source", "modkit", "LICENSE"))
+shutil.copy2(os.path.join(game, "Horizons", "LICENSE"), os.path.join(target, "module", "source", "modkit", "LICENSE"))
 
 for name in ["pack.json", "pack-gyroid.json"]:
     text = open(os.path.join(root, name), encoding="utf-8").read()
-    text = text.replace('"../ProjectDodo-preview/', '"../../ProjectDodo-preview/').replace('"../mods/gyroid"', '"../recomp/gyroid"')
+    text = text.replace('"../Horizons/', '"../../Horizons/').replace('"../mods/gyroid"', '"../recomp/gyroid"')
     open(os.path.join(target, name), "w", encoding="utf-8", newline="\n").write(text)
 
 count = sum(len(files) for _, _, files in os.walk(target))

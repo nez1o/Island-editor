@@ -1,7 +1,7 @@
-"""Makes the Switch copy of modkit.cpp from Project Dodo's: the same mod loader, with what it takes from the PC's C++
+"""Makes the Switch copy of modkit.cpp from Project Horizons': the same mod loader, with what it takes from the PC's C++
 library (files, std::thread, std::mutex, steady_clock, the Luau compiler) swapped for modkit_switch.hpp's.
-usage: python port_modkit.py <modkit.cpp from Dodo> <out modkit.cpp>
-Each change must match exactly: when Dodo's modkit.cpp changes there, this stops and says which one."""
+usage: python port_modkit.py <Horizons/modkit/src/modkit.cpp> <out modkit.cpp>
+Each change must match exactly: when Horizons' modkit.cpp changes there, this stops and says which one."""
 import sys
 
 src, out = sys.argv[1], sys.argv[2]
@@ -30,6 +30,8 @@ swap("    std::map<std::thread::id, Thread> threads;", "    std::map<uintptr_t, 
 
 # A thread's Lua stack is kept for as long as the game runs: its nn::os::ThreadType is known, not when it ends
 swap("    thread_local Life life;", "    static Life life;  // Switch: one for all, never ended")
+# The deadline check reads the clock on every 256th call only: one counter for all, as one thread runs Luau at a time
+swap("    static thread_local uint32_t calls = 0;", "    static uint32_t calls = 0;")
 swap("    const auto id = std::this_thread::get_id();", "    const auto id = mkswitch::thread_id();")
 
 swap("    for (std::istringstream trace(lua_debugtrace(L)); std::getline(trace, line);)",
@@ -111,6 +113,6 @@ for left in ("std::filesystem", "std::ifstream", "std::istringstream", "std::thi
     if left in text:
         sys.exit(f"port_modkit: {left} is still used in modkit.cpp")
 
-header = ("// Made by switch-lua/tools/port_modkit.py from Project Dodo's modkit/src/modkit.cpp: change that one, or the script.\n")
+header = ("// Made by switch-lua/tools/port_modkit.py from Project Horizons' modkit/src/modkit.cpp: change that one, or the script.\n")
 open(out, "w", encoding="utf-8", newline="").write((header + text).replace("\n", nl))
 print("port_modkit: wrote", out)

@@ -1,5 +1,5 @@
 // modkit: Luau mods for a running Switch game. Knows nothing about the runtime or the game: the host (this recomp, or
-// an emulator) fills mk_host, and what is known about a game lives in Luau libraries (modkit/games).
+// an emulator) fills mk_host, and what is known about the game lives in Luau libraries (modkit/acnh).
 // Guest addresses are 64-bit numbers; memory is only reached through mk_host.map.
 #pragma once
 
@@ -14,9 +14,9 @@
 #define MK_API
 #endif
 
-// game.api: the version of what mods can use, modkit's and the game's libraries (modkit/games). It goes up when one of
+// game.api: the version of what mods can use, modkit's and the game's libraries (modkit/acnh). It goes up when one of
 // them changes in a way a mod could notice
-#define MODKIT_API 1
+#define MODKIT_API 2
 
 #ifdef __cplusplus
 extern "C" {
