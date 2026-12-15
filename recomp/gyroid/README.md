@@ -1,0 +1,26 @@
+# Island Editor for Project Dodo (Luau)
+
+Island Editor ported to Project Dodo, the PC recompilation of ACNH 3.0.3, as one Luau mod (`gyroid`). It needs a Project Dodo build with Luau mods (Nycolazs/ProjectDodo#114).
+
+## What's in it
+Both phone apps come after the game's own apps in the NookPhone (none of the game's apps is replaced), each with its own tile and animated icon.
+- **Gyroid's menu** (phone app): the island switches, decorate any house, 1-bell bridges and inclines, unlock everything, and weather.
+- **Island Editor** (phone app): the outdoor editor on the main island, items anywhere, move houses and shops, place, turn, resize and remove bridges, inclines and shops.
+  - D-pad left opens the build menu.
+  - Press the right stick in for the Camera & cursor panel: Zoom (40-200%), Angle (10-85 degrees or top-down), Turning (Smooth, Snap 90, Snap 45), Cursor speed (50-300%) and Reset. Your choices are kept.
+  - The right stick turns the camera left / right, and zooms when pushed up / down.
+  - Put the hand on a villager and hold A to pick them up; they come along with the cursor until you let go. Where you put them isn't saved: they walk on from there.
+  - D-pad down turns terraforming on or off; + cycles Cliffs / Waterscaping / Waterfall.
+  - Cliffs: A raises a tile a level and Y lowers it (hold to paint). Cliffs stack right on each other's edges, up to level 4 with level-4 cliffs on; tall drops get full walls down to the ground.
+- **Rules**: trees, rugs, partitions, fences and terraforming anywhere, level 4, instant bridges, and the Slumber HUD.
+
+## Playing with others
+Gyroid changes islands, so it stays out of other people's. While you play with others, local or online, as host or as visitor, all of its switches are off and its two apps leave the phone. They come back once you play alone again.
+
+## Install
+1. Copy `gyroid/` into the game folder's `mods/` folder.
+2. Add its `romfs/` folder (see below).
+3. In `config.ini`, under `[game]`, set `mods = gyroid`.
+
+## romfs
+The game files this mod uses (layouts, messages, icons and the Slumber HUD stage edit) aren't in git, like everywhere else in this repo. Copy `romfs/` from an installed copy of this mod, or build it from your own dump with the `tools/` scripts.
