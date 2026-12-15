@@ -4,7 +4,7 @@ SlumberToggle, an [exlaunch](https://github.com/shadowninja108/exlaunch) code mo
 (build id `FF1D1C05670DB602`). It brings Slumber Island features to your main island, adds an island editor
 and stacked cliffs, and lets you switch every feature on or off in game. Tested on Switch (Atmosphère), Eden and Ryujinx.
 
-It also comes as a Luau mod, *Gyroid's menu*, so it runs on **any platform that can load Lua (Luau) mods**: Project
+It also comes as a Luau mod, *Gyroid's menu*, so it runs on **any platform with Lua support**: Project
 Horizons on PC today, and the Switch and emulators through the [`switch/`](switch) loader (see below).
 
 > **Play offline and back up your save first.** This only works on version 3.0.3, with the game language set to English.
@@ -42,12 +42,12 @@ host or as visitor, every switch is off and both phone apps leave the phone. The
 again. The Island Designer app keeps the game's own rules: it can't be used with visitors around, while online,
 or on someone else's island.
 
-## Any platform with Lua mods: the Luau version
+## Any platform with Lua support: the Luau version
 
 [`recomp/gyroid`](recomp/gyroid) is Island Editor as one Luau mod, *Gyroid's menu*, for
 [Project Horizons](https://github.com/ProjectHorizons/Horizons), the PC port of ACNH 3.0.3. Download
 `Island.Editor.zip` from the **[horizons-v1.1 release](../../releases/tag/horizons-v1.1)** and import it from the launcher's **Mods** row (or copy
-its `gyroid` folder into the game folder's `mods/`), then turn it on. [`switch/`](switch) runs the same mod on a Switch. Any other platform that loads Luau mods can run it the same way.
+its `gyroid` folder into the game folder's `mods/`), then turn it on. [`switch/`](switch) runs the same mod on a Switch. Any other platform with Lua (Luau) support can run it the same way.
 
 ## Install (players)
 
