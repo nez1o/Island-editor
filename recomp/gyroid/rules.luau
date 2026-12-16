@@ -102,6 +102,38 @@ return function(state)
         return instantly(record, function() return original(map, record, flag) end)
     end)
 
+    -- ---- keep creative item placements ------------------------------------------------------------------------------
+    -- Since 3.0 the island's load checks its field items (0x1288630, argument: the map, 0 = the island) and removes
+    -- one it finds misplaced, e.g. furniture in water: at 0x1288bf4 it calls the item layer's clear (0x11e5af4: layer,
+    -- position) on its layer 0. The Switch mod NOPs that call. Clear is used everywhere, so here it is skipped only
+    -- inside that check and only on the layer that call clears; the check's other clear (0x1288c80, layer 1) runs, as
+    -- on the Switch. Layer 0 as the check finds it: field land manager ([[0x4ab27a8]]) + 0x1f8 for map 0, else
+    -- + 0x30 + map * 8 (map < 0x39); that object + 0xc8 + 8.
+
+    local FIELD_LAND_GOT, CHECK_ITEMS, CLEAR_ITEM = 0x4ab27a8, 0x1288630, 0x11e5af4
+    local checking = game.scope()
+    hook(CHECK_ITEMS, "v(u)", function(original, map)
+        if not on("keepItems") then
+            return original(map)
+        end
+        local land = ptr(ptr(game.base + FIELD_LAND_GOT))
+        local slot = if land == 0 then 0 elseif map == 0 then land + 0x1f8 elseif map < 0x39 then land + 0x30 + map * 8
+            else land + 0x30
+        local field = ptr(slot)
+        local layer0 = ptr(if field ~= 0 then field + 0xc8 + 8 else 0)
+        if layer0 == 0 then
+            return original(map)
+        end
+        checking:with(layer0, original, map)
+    end)
+    hook(CLEAR_ITEM, "v(pp)", function(original, layer, position)
+        local layer0 = checking:get()
+        if layer0 ~= nil and layer == layer0 then
+            return
+        end
+        original(layer, position)
+    end)
+
     -- ---- trees anywhere --------------------------------------------------------------------------------------------
 
     hook(0x21a7140, "b()", function(original)
