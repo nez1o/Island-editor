@@ -217,6 +217,10 @@ HHP's outdoor editor on the main island, from a phone app in the hidden DIY Reci
     editor has closed (the editor's play mode builds nothing): `0x2a3cfa0` (remove: unmark tiles, unregister
     the collision, empty the slot) and then the type's builder. Using the house builder for a bridge gives
     a box you can't walk onto.
+  - Rule: every walkable shape is built with its record type's builder (`SlotBuilderOf` in `main.cpp`,
+    `ed.slotBuilder` in `recomp/gyroid/buildings.luau`), never a fixed one. A bridge or incline grabbed and
+    dropped in the editor used the house builder until 2026-12-16 (clipping at its ends, a box at its sides);
+    a drop now also queues it for `RebuildShapes`, as the editor's play mode builds none of their shapes.
   - Hook pool: the extra trampolines needed `JitSize` 0x8000 (`setting.hpp`); running out hangs at boot.
 - Not done: Tom Nook-style moves of villager houses (record move alone made the house invisible), camera zoom/tilt
   (rewriting the pose each frame jittered).

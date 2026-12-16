@@ -11,7 +11,11 @@ return function(ed)
     local EDIT_COMP, TRANSFORM, RECORD_INDEX = 0xc98, 0x68, 0x174 -- actor: edit component, transform (+0x2b4 angle)
     local POS, SCALE = 0x7f0, 0x818 -- body: position (and its copy 12 on), scale
     local ITEM_NONE, RECT_FULL, RECT_MIN, POS_VT_GOT = 0x267d4ac, 0x2a85468, 0x2a8622c, 0x4abbc20
-    local FIELD_MGR, SLOTS, SLOT_REMOVE, SLOT_CREATE = 0x5535578, 0x26e8, 0x2a3cfa0, 0x2a3a450
+    local FIELD_MGR, SLOTS, SLOT_REMOVE = 0x5535578, 0x26e8, 0x2a3cfa0
+    -- A building slot's walkable shape is built by its type's own builder, as the island's load does (the type switch
+    -- at 0x2981abc): bridges 0x2a3aef0, inclines 0x2a3b680, houses and shops 0x2a3a450. The house builder on a bridge
+    -- or an incline gives a box you can't walk onto, so every shape this mod builds picks its builder here.
+    local HOUSE_SLOT, BRIDGE_SLOT, INCLINE_SLOT = 0x2a3a450, 0x2a3aef0, 0x2a3b680
     local AT_CELL, HOVER_QUERY, EDIT_OBJECT = 0x13d0308, 0x13f1bc4, 0x13ba988
     local HOVER_PLAIN, HOVER_EXTERIOR, DESIGN_GET, DESIGN_SET = 0x13ed990, 0x13ed9dc, 0x2a914b0, 0x2a91660
     local THEME_BANNER = 0x345c280 -- the exterior menu sets its theme banner
@@ -84,6 +88,11 @@ return function(ed)
     local function typeOf(body)
         local recs, i = ed.records(), ed.recordOf(body)
         return if recs and i then mem.read("s16", recs + i * 0x14) else 0
+    end
+
+    function ed.slotBuilder(rtype) -- a record type's walkable shape builder, or nil for an empty record
+        return if rtype == BRIDGE then BRIDGE_SLOT elseif rtype == INCLINE then INCLINE_SLOT
+            elseif rtype > 0 then HOUSE_SLOT else nil
     end
 
     function ed.structureOf(body) -- 26 a bridge, 27 an incline, else 0
@@ -406,7 +415,15 @@ return function(ed)
         end
         local idx = mem.read("u32", body + RECORD_INDEX)
         if create then
-            game.call(game.base + SLOT_CREATE, "l(puullll)", field + SLOTS, idx, ed.playModeHash(), 0, 0, 0, 0)
+            local recs = ed.records()
+            local rtype = if recs and idx < 47 then mem.read("s16", recs + idx * 0x14) else 0
+            local builder = ed.slotBuilder(rtype)
+            if builder then
+                game.call(game.base + builder, "l(puullll)", field + SLOTS, idx, ed.playModeHash(), 0, 0, 0, 0)
+            end
+            if rtype == BRIDGE or rtype == INCLINE then
+                ed.queueShape(idx) -- the editor's play mode builds none of theirs: built again once it has closed
+            end
         else
             game.call(game.base + SLOT_REMOVE, "v(puu)", field + SLOTS, idx, ed.playModeHash())
         end
@@ -437,13 +454,14 @@ return function(ed)
         end
         if best < 0 then
             print(`island editor: no record at ({bx}, {bz})`)
-            return
+            return nil
         end
         local r = ed.readRecord(best)
         print(`island editor: record {best} (type {r[1]}) ({r[2]}, {r[3]}) -> ({r[2] + dcx}, {r[3] + dcz})`)
         r[2] += dcx
         r[3] += dcz
         ed.writeRecord(best, r)
+        return best
     end
 
     -- ---- rebuilding a building from its record ------------------------------------------------------------------
@@ -709,7 +727,11 @@ return function(ed)
         local body = mem.read("u64", c + 0x60)
         local moved = i.dx ~= 0 or i.dz ~= 0
         if moved then
-            saveMove(mem.read("u32", body + RECORD_INDEX), i.startX, i.startZ, trunc(i.dx / 5), trunc(i.dz / 5))
+            local index = mem.read("u32", body + RECORD_INDEX)
+            local rec = saveMove(index, i.startX, i.startZ, trunc(i.dx / 5), trunc(i.dz / 5))
+            if rec and ed.structureOf(body) ~= 0 then
+                ed.queueShape(rec) -- its shape at the new spot, once the editor has closed
+            end
         end
         buildingSlot(body, true)
         ed.fx(nil, "家具をはなす", readVec(body + POS))

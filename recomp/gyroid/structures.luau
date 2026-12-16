@@ -13,7 +13,7 @@ return function(ed)
     local INCLINE_IDS = { 0x1d, 0x02, 0x03, 0x00, 0x04, 0x01, 0x1e, 0x1f }
     local SHOP_TYPES = { 19, 21, 20, 24, 25, 28, 23, 29, 42, 9 } -- the build menu's shops
     local FIELD_MGR, SLOTS, PLAY_MODES_GOT = 0x5535578, 0x26e8, 0x4abbf90
-    local SLOT_REMOVE, HOUSE_SLOT, BRIDGE_SLOT, INCLINE_SLOT = 0x2a3cfa0, 0x2a3a450, 0x2a3aef0, 0x2a3b680
+    local SLOT_REMOVE = 0x2a3cfa0
     local POS, RECORD_INDEX = 0x7f0, 0x174
     local MAX_NEW = 16
     local A, Y, ZL, ZR = 0x1, 0x8, 0x100, 0x200
@@ -24,6 +24,10 @@ return function(ed)
     local removed = {} -- { idx, rec } removed: emptied again after it
     local overrides = {} -- { idx, oldId, newId } looks changed: set again after it
     local shapePending, removePending = {}, {} -- record index -> true
+
+    function ed.queueShape(idx) -- its walkable shape built again (its type's builder) once the editor has closed
+        shapePending[idx] = true
+    end
     local shapeWait = 0
 
     local ZERO_RECORD = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
@@ -449,8 +453,7 @@ return function(ed)
         end
         for i in shapePending do
             local rtype = mem.read("s16", recs + i * 0x14)
-            local builder = if rtype == BRIDGE then BRIDGE_SLOT elseif rtype == INCLINE then INCLINE_SLOT
-                elseif rtype > 0 then HOUSE_SLOT else nil
+            local builder = ed.slotBuilder(rtype)
             if builder or removePending[i] then
                 game.call(game.base + SLOT_REMOVE, "v(puu)", field + SLOTS, i, hash)
             end

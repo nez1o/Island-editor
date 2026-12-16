@@ -762,7 +762,18 @@ namespace sl {
     constexpr u32 FieldMgrGlobal   = 0x5535578;  /* +0x26e8: per-building collision slots */
     constexpr u32 BldSlotOffset    = 0x26e8;
     constexpr u32 BldSlotRemove    = 0x2a3cfa0;  /* (slots, index, play mode): unmark tiles, drop collision */
-    constexpr u32 BldSlotCreate    = 0x2a3a450;  /* (slots, index, play mode): collision + tiles from the record */
+    /* A slot's walkable shape is built by its record type's own builder, as the island's load does (the type
+       switch at 0x2981abc). The house builder on a bridge or an incline gives a box you can't walk onto, so every
+       shape built here picks its builder with SlotBuilderOf. (slots, index, play mode): collision + tiles. */
+    constexpr u32 BldSlotCreate    = 0x2a3a450;  /* houses and shops */
+    constexpr u32 BridgeSlotCreate  = 0x2a3aef0;
+    constexpr u32 InclineSlotCreate = 0x2a3b680;
+    constexpr s16 BldTypeBridge = 26, BldTypeIncline = 27;
+    static u32 SlotBuilderOf(s16 type) {
+        return type == BldTypeBridge ? BridgeSlotCreate : type == BldTypeIncline ? InclineSlotCreate
+             : type > 0 ? BldSlotCreate : 0;
+    }
+    static void QueueShape(int idx);   /* its shape built again once the island editor has closed (RebuildShapes) */
     struct PartKind { u32 vt; u32 pair; };
     static const PartKind k_BuildingParts[] = {
         { BuildingBodyVt, 0x7f0 }, { 0x49a0bb8, 0x808 }, { 0x49a0838, 0x7f0 },
@@ -880,9 +891,10 @@ namespace sl {
         }
     }
 
-    static void SaveBuildingMove(u32 index, float bodyX, float bodyZ, s32 dcx, s32 dcz) {
+    /* Returns the record moved, or -1. */
+    static int SaveBuildingMove(u32 index, float bodyX, float bodyZ, s32 dcx, s32 dcz) {
         u8* recs = BuildingRecords();
-        if (!recs) { Log("buildings: save records not found"); return; }
+        if (!recs) { Log("buildings: save records not found"); return -1; }
         int best = -1, bestDz = 61;
         if (index < 47) {   /* the building's own list index, if its record sits where the body is */
             s16* r = reinterpret_cast<s16*>(recs + index * 0x14);
@@ -894,12 +906,13 @@ namespace sl {
             int dz = r[2] * 5 - (s32)bodyZ; if (dz < 0) dz = -dz;
             if (dz < bestDz) { bestDz = dz; best = i; }
         }
-        if (best < 0) { Log("buildings: no record at (%d, %d)", (int)bodyX, (int)bodyZ); return; }
+        if (best < 0) { Log("buildings: no record at (%d, %d)", (int)bodyX, (int)bodyZ); return -1; }
         s16* r = reinterpret_cast<s16*>(recs + best * 0x14);
         Log("buildings: record %d (type %d) (%d, %d) -> (%d, %d)", best, r[0], r[1], r[2], r[1] + dcx, r[2] + dcz);
         r[1] = (s16)(r[1] + dcx);
         r[2] = (s16)(r[2] + dcz);
         SyncSaveCopies();
+        return best;
     }
 
     /* The island's building collision / occupied tiles, as HHP refreshes its house on grab and drop.
@@ -913,9 +926,15 @@ namespace sl {
         u8* field = *reinterpret_cast<u8**>(Main(FieldMgrGlobal));
         if (!field) return;
         u32 idx = *reinterpret_cast<u32*>(c->body + ActorRecordIndex);
-        if (create)
-            reinterpret_cast<u64 (*)(u8*, u32, u64, u64, u64, u64, u64, u64)>(Main(BldSlotCreate))(field + BldSlotOffset, idx, PlayModeHash(), 0, 0, 0, 0, 0);
-        else
+        if (create) {
+            u8* recs = BuildingRecords();
+            s16 type = recs && idx < 47 ? *reinterpret_cast<s16*>(recs + idx * 0x14) : 0;
+            if (u32 builder = SlotBuilderOf(type))
+                reinterpret_cast<u64 (*)(u8*, u32, u64, u64, u64, u64, u64, u64)>(Main(builder))(
+                    field + BldSlotOffset, idx, PlayModeHash(), 0, 0, 0, 0, 0);
+            /* the editor's play mode builds no bridge or incline shape: built again once it has closed */
+            if (type == BldTypeBridge || type == BldTypeIncline) QueueShape((int)idx);
+        } else
             reinterpret_cast<void (*)(u8*, u32, u32)>(Main(BldSlotRemove))(field + BldSlotOffset, idx, PlayModeHash());
     }
 
@@ -1065,9 +1084,11 @@ namespace sl {
         HeldUndo(c); s_HeldComp = nullptr;
         c->grabbed = 0;
         ShiftParts(c, 0, 0, -BldLift);
-        if (c->dx != 0 || c->dz != 0)
-            SaveBuildingMove(*reinterpret_cast<u32*>(c->body + ActorRecordIndex), c->startX, c->startZ,
-                             (s32)(c->dx / 5.0f), (s32)(c->dz / 5.0f));
+        if (c->dx != 0 || c->dz != 0) {
+            int rec = SaveBuildingMove(*reinterpret_cast<u32*>(c->body + ActorRecordIndex), c->startX, c->startZ,
+                                       (s32)(c->dx / 5.0f), (s32)(c->dz / 5.0f));
+            if (rec >= 0 && StructureOfBody(c->body)) QueueShape(rec);   /* its shape at the new spot */
+        }
         BuildingSlot(c, true);
         PlayEditFx(nullptr, "家具をはなす", *reinterpret_cast<const Vec3f*>(c->body + 0x7f0));   /* like dropping furniture */
         if (c->dx == 0 && c->dz == 0) return;
@@ -2897,6 +2918,7 @@ namespace sl {
        still has the old look's. It can't be rebuilt while the island editor runs (its play mode
        builds nothing: the bridge lost all collision), so it is done once the editor has closed. */
     static u64 s_ShapePending = 0;
+    static void QueueShape(int idx) { if (idx >= 0 && idx < 47) s_ShapePending |= 1ull << idx; }
     static u64 s_RemovePending = 0;   /* of those: removed records (Y in the editor) - only clear the shape */
     static int s_ShapeWait = 0;
 
@@ -2904,9 +2926,7 @@ namespace sl {
        switch at 0x2981abc): BldSlotRemove (unmark its tiles, unregister the collision, empty the
        slot), then the type's own slot builder - 0x2a3aef0 for bridges, 0x2a3b680 for inclines -
        which reads the record's id, loads that model's collision (slot +0x100 / +0x1a8 name) and
-       re-marks the tiles (0x12620a0). (0x2a3a450 is the house builder: a box you can't walk on.) */
-    constexpr u32 BridgeSlotCreate  = 0x2a3aef0;
-    constexpr u32 InclineSlotCreate = 0x2a3b680;
+       re-marks the tiles (0x12620a0). (0x2a3a450 is the house builder: a box you can't walk on.) SlotBuilderOf. */
     constexpr u32 PlayModeTableGot  = 0x4abbf90;
 
     static void RebuildShapes() {
@@ -2934,7 +2954,7 @@ namespace sl {
                     /* a house / shop placed from the Buildings tab: walls (the house builder) - it was
                        walk-through until the island was reloaded */
                     reinterpret_cast<RemoveFn>(Main(BldSlotRemove))(field + BldSlotOffset, (u32)i, h);
-                    u64 ret = reinterpret_cast<u64 (*)(u8*, u32, u64, u64, u64, u64, u64, u64)>(Main(BldSlotCreate))(
+                    u64 ret = reinterpret_cast<u64 (*)(u8*, u32, u64, u64, u64, u64, u64, u64)>(Main(SlotBuilderOf(type)))(
                         field + BldSlotOffset, (u32)i, h, 0, 0, 0, 0, 0);
                     Log("buildings: walls of record %d (type %d) built (ret %d)", i, type, (int)(ret & 1));
                 }
@@ -2945,7 +2965,7 @@ namespace sl {
                                                              : *reinterpret_cast<const char**>(slot + 0x1b0);
             Log("bridges: rebuilding shape of record %d (type %d id %x), was '%.40s'", i, type, id, oldName ? oldName : "?");
             reinterpret_cast<RemoveFn>(Main(BldSlotRemove))(field + BldSlotOffset, (u32)i, h);
-            u64 ret = reinterpret_cast<CreateFn>(Main(type == BridgeBuildingType ? BridgeSlotCreate : InclineSlotCreate))(field + BldSlotOffset, (u32)i, h);
+            u64 ret = reinterpret_cast<CreateFn>(Main(SlotBuilderOf(type)))(field + BldSlotOffset, (u32)i, h);
             const char* newName = type == BridgeBuildingType ? *reinterpret_cast<const char**>(slot + 0x108)
                                                              : *reinterpret_cast<const char**>(slot + 0x1b0);
             Log("bridges: shape rebuilt (ret %d, slot obj %p, now '%.40s')", (int)(ret & 1),
