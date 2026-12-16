@@ -1,0 +1,44 @@
+Gyroid (Lua) for the Switch - preview v0.6
+Animal Crossing: New Horizons 3.0.3 only.
+
+Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a
+small Lua loader (an exlaunch module, subsdk9, with the Luau VM and Project Horizons' modkit).
+
+SWITCH (ATMOSPHERE)
+1. Back up your save.
+2. If Island Editor is installed, delete
+   atmosphere/contents/01006F8002326000/exefs/subsdk8
+   (Gyroid replaces it: both at once would change the same things).
+3. Copy the "atmosphere" folder from this zip to the root of the SD card
+   (merge it, replace the files).
+4. Start the game and play offline.
+
+EMULATORS (EDEN, RYUJINX)
+1. Copy the "Gyroid Lua" folder into the game's mod folder
+   (Eden: right-click the game > Open Mod Data Location).
+2. Turn Island Editor's mod off.
+
+NEW IN v0.6
+- Items placed with the island editor or NHSE stay where you put them (e.g.
+  furniture in water): the island no longer removes them when it loads.
+- Moved furniture is solid again once the island editor closes.
+- Moved bridges and inclines can be walked onto again (they got a house's shape).
+- Turning the "Slumber phone app" off now lasts only until the game restarts
+  (there is no settings page on the Switch to bring the app back).
+
+NOTES
+- Playing with others: Gyroid changes islands, so it stays out of other people's.
+  While you play with others, local or online, as host or as visitor, all of its
+  switches are off and its two apps leave the phone. They come back once you
+  play alone again.
+- Gyroid's menu and Island Editor each have their own app on the NookPhone,
+  after the game's apps.
+- Gyroid's settings are kept between restarts: they are saved when the game
+  saves, in sd:/modkit/data/ on the SD card.
+- Tested on a real Switch: the phone apps, saved settings, terraforming,
+  waterscaping and waterfalls.
+- A Switch leaves the game less memory than an emulator, so at the boot the loader
+  makes two of the game's heaps smaller to give the mods 96 MB of room. To change
+  that, put a number of MB in sd:/modkit/memory.txt (0 turns it off).
+- What the mods print goes to sd:/modkit/log.txt on the SD card.
+- Source: github.com/nez1o/Island-editor, folder switch/.

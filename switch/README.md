@@ -27,8 +27,16 @@ Needs devkitPro (devkitA64), Python 3, zig (for the compiler tool), a Project Ho
    same way with `g++` (no `-target`).
 2. The mods and libraries to bytecode: `python tools/pack.py pack-gyroid.json` (writes `module/romfs/modkit/mods.bin`
    and `module/source/program/files.s`).
-3. `make` in `module/` (from a path without spaces). Out: `module/deploy/subsdk9` and `main.npdm`. The mod is these
-   two in `exefs/`, and in `romfs/`: `modkit/mods.bin` and the mods' own RomFS files.
+3. `make` in `module/` (from a path without spaces; on Windows from devkitPro's own MSYS2 shell). Out:
+   `module/deploy/subsdk9` and `main.npdm`. The mod is these two in `exefs/`, and in `romfs/`: `modkit/mods.bin` and
+   the mods' own RomFS files.
+4. The release zip: `python tools/make_zip.py <out.zip> release/README.txt module/deploy <gyroid's romfs> [YYYY-MM-DD]`.
+
+The same inputs give the same files, byte for byte, wherever they are built: the module leaves the build folder's path
+out and links its sources in sorted order, and the zip gives every entry one date. The inputs that are not in this
+repository: the Horizons checkout's `modkit/lib` and `modkit/acnh` (lua-switch-v0.5 used upstream `main` as of
+2026-12-15, with `types-3.0.3.luau` from 4fb343f), gyroid's `romfs/` (game data, never committed) and `luauc` (Luau
+0.748).
 
 `tools/port_modkit.py` makes `module/source/modkit/modkit.cpp` from Project Horizons' `modkit/src/modkit.cpp` (no
 threads, files or exceptions on the Switch); run it again when the modkit changes.

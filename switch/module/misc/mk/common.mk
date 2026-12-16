@@ -24,8 +24,9 @@ include $(DEVKITPRO)/libnx/switch_rules
 export TARGET		:=	$(notdir $(CURDIR))
 BUILD		:=	build
 ROOT_SOURCE	:=	$(TOPDIR)/source
-MODULES		:=	$(shell find $(ROOT_SOURCE) -mindepth 1 -maxdepth 1 -type d)
-SOURCES		:=	$(foreach module,$(MODULES),$(shell find $(module) -type d))
+# sorted: find lists a folder in the file system's own order (it differs between PCs), which became the link order
+MODULES		:=	$(sort $(shell find $(ROOT_SOURCE) -mindepth 1 -maxdepth 1 -type d))
+SOURCES		:=	$(foreach module,$(MODULES),$(sort $(shell find $(module) -type d)))
 SOURCES		:= 	$(foreach source,$(SOURCES),$(source:$(TOPDIR)/%=%)/)
 
 DATA		:=	data
@@ -45,11 +46,15 @@ CFLAGS	:=	-g -Wall -Werror -O3 \
 
 CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -D__RTLD_6XX__
 
+# The build folder's path left out of the binary (asserts name their file): the same sources give the same subsdk9
+# wherever they are built
+CFLAGS	+=	-ffile-prefix-map=$(TOPDIR)/=
+
 CFLAGS	+= $(EXL_CFLAGS) -I"$(DEVKITPRO)/libnx/include" -I$(ROOT_SOURCE) $(addprefix -I,$(MODULES))
 
 CXXFLAGS	:= $(CFLAGS) $(EXL_CXXFLAGS) -fno-rtti -fno-exceptions -fno-asynchronous-unwind-tables -fno-unwind-tables -std=gnu++23
 
-ASFLAGS	:=	-g $(ARCH)
+ASFLAGS	:=	-g $(ARCH) -ffile-prefix-map=$(TOPDIR)/=
 LDFLAGS	:=  -specs=$(SPECS_PATH)/$(SPECS_NAME) -g $(ARCH) -Wl,-Map,$(notdir $*.map) -nostartfiles
 
 LIBS	:=
