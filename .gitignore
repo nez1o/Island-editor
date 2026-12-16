@@ -27,3 +27,6 @@ main.bin
 # Third-party patches (credited in the README, not redistributed here)
 *.ips
 *.pchtxt
+
+# The author's private Gyroid build switch (everything on, also with others): never shared
+recomp/gyroid/private.luau

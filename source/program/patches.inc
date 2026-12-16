@@ -217,7 +217,7 @@ static Feature g_Features[] = {
     {"terraform_near_trees", "Terraform near trees/cliffs (experimental)", k_terraform_near_trees, sizeof(k_terraform_near_trees) / sizeof(PatchWord), false, false},
     {"slumber_weather", "Slumber weather (rain) on your island", nullptr, 0, true, false},
     {"slumber_phone_app", "Slumber phone app", nullptr, 0, true, false},
-    {"fast_terraform", "Faster terraforming (3x)", nullptr, 0, true, false},
+    {"fast_terraform", "Faster terraforming (speed: terraform_speed)", nullptr, 0, true, false},
     {"slumber_hud", "Slumber HUD + build modes (+)", nullptr, 0, true, false},
     {"island_editor", "Island editor phone app (HHP-style editing)", nullptr, 0, true, false},
     {"unlock_all", "Unlock all phone apps, construction permits and HHP tools", nullptr, 0, true, false},

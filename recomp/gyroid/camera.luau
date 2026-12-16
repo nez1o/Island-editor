@@ -161,16 +161,16 @@ return function(state, ed)
     end
     local function stepAngle(d)
         local a = angleSetting()
-        local game = math.round(gameAngle)
+        local own = math.round(gameAngle) -- the game's own angle
         if a == 0 then
-            a = game
+            a = own
         end
         if d > 0 then
             a = if a >= ANGLE_MAX then TOP_DOWN else math.min(math.floor(a / ANGLE_STEP) * ANGLE_STEP + ANGLE_STEP, ANGLE_MAX)
         else
             a = if a > ANGLE_MAX then ANGLE_MAX else math.max(math.ceil(a / ANGLE_STEP) * ANGLE_STEP - ANGLE_STEP, ANGLE_MIN)
         end
-        state.set("editorAngle", if a == game then 0 else a)
+        state.set("editorAngle", if a == own then 0 else a)
     end
     local function stepStyle(d)
         state.set("editorCamera", (style() - 1 + d) % #STYLES + 1)

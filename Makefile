@@ -18,7 +18,8 @@ SD_OUT := atmosphere/contents/$(PROGRAM_ID)/exefs
 # Set load kind specific variables.
 ifeq ($(LOAD_KIND), Module)
     LOAD_KIND_ENUM := 2
-    BINARY_NAME := subsdk9 # TODO: support subsdkX?
+    # subsdk8, as the releases ship it (subsdk9 stays free for other mods, e.g. Aden Modmenu)
+    BINARY_NAME := subsdk8
     SPECS_NAME := module.specs
     MK_NAME := module.mk
 else ifeq ($(LOAD_KIND), AsRtld)

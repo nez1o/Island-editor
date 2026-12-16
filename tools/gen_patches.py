@@ -7,6 +7,10 @@
 # sees a copy of the table where the real island has the Slumber bit (32). The patched words
 # depend on where the module is loaded, so they are left 0 here and filled in by main.cpp.
 # usage: gen_patches.py <path to mkips.py dir> <out .inc>
+#
+# The checked-in patches.inc also has hand-written features this script doesn't make: the patch lists
+# k_fences_anywhere and k_terraform_anywhere and the entries fences_anywhere, terraform_anywhere and
+# editor_terraform at the end of g_Features. Put them back after regenerating.
 import sys, os, struct, importlib.util
 
 src_dir, out = sys.argv[1], sys.argv[2]
@@ -32,23 +36,17 @@ DEFAULT_OFF = {'slumber_terraform', 'terraform_near_trees'}
 HOOK_FEATURES = [
     ('slumber_weather',         'Slumber weather (rain) on your island'),
     ('slumber_phone_app',       'Slumber phone app'),
-    ('fast_terraform',          'Faster terraforming (3x)'),
+    ('fast_terraform',          'Faster terraforming (speed: terraform_speed)'),
     ('slumber_hud',             'Slumber HUD + build modes (+)'),
     ('island_editor',           'Island editor phone app (HHP-style editing)'),
     ('unlock_all',              'Unlock all phone apps, construction permits and HHP tools'),
     ('cliff_stack',             'Cliff tool stacks a cliff on a flush edge (instant, like a save editor)'),
 ]
 
-# Terraform error bits cleared before the tool turns the check result into an error. Bit N is
-# row N of FieldLandMakingError.bcsv (rows 0-8 = UniqueID 7-15, rows 9-17 = UniqueID 28-36):
-# bit 3 = ID 10 cliff-create near tree, bit 5 = ID 12 cliff-remove tree on top,
-# bit 6 = ID 13 river near tree, bit 8 = ID 15 cliff-remove next to another cliff.
-# Kept: buildings (IDs 9/14/30), water on the cliff (11), system error (bit 1), ladders/vines/falls.
-NEAR_TREE_CLEAR = (1 << 3) | (1 << 5) | (1 << 6) | (1 << 8)
-# Callers of the result->error mapper FUN_71021edb8c: "add x0, sp, #N; bl 0x21edb8c"
-# (cliff tool, water tool, path tool). The bitmask is at [sp + N + 0x20].
-NEAR_TREE_SITES = [0x2387bf0, 0x239292c, 0x23ad70c]
-
+# Terraform error bits: bit N is row N of FieldLandMakingError.bcsv (rows 0-8 = UniqueID 7-15,
+# rows 9-17 = UniqueID 28-36): bit 3 = ID 10 cliff-create near tree, bit 5 = ID 12 cliff-remove
+# tree on top, bit 6 = ID 13 river near tree, bit 8 = ID 15 cliff-remove next to another cliff.
+#
 # The field checker loops over the tiles around the target and calls the "tree on this tile?"
 # test 0x11ffd88; a hit jumps straight to an error and the tool gets no action at all (clearing
 # the error bit later only hides the message). These "tbnz w0, #0, <error>" are made NOPs:
@@ -64,37 +62,6 @@ def near_tree_patches():
         assert (w & 0xfff8001f) == 0x37000000, hex(a)            # tbnz w0, #0, ...
         assert struct.unpack_from('<I', img, a - 4)[0] == 0x94000000 | (((0x11ffd88 - (a - 4)) >> 2) & 0x3ffffff), hex(a)
         out.append((a, w, 0xd503201f))
-    return out
-
-def mapper_cave_patches():          # v0.7 approach, unused (only hid the message)
-    import cave_rug2, cave_bridge
-    from cave_rug2 import b, find_gaps
-    img = open(mkips.MAIN, 'rb').read()
-    used, _ = cave_bridge.build(img, cave_bridge.rug_gaps(img))
-    used = set(used)
-    mask = (~NEAR_TREE_CLEAR) & 0xffffffff
-    out = []
-    for site in NEAR_TREE_SITES:
-        add = struct.unpack_from('<I', img, site)[0]
-        assert (add & 0xffc003ff) == 0x910003e0, hex(site)        # add x0, sp, #imm
-        n = (add >> 10) & 0xfff
-        assert struct.unpack_from('<I', img, site + 4)[0] & 0xfc000000 == 0x94000000
-        off = n + 0x20
-        ldr = 0xb9400000 | ((off // 4) << 10) | (31 << 5) | 9      # ldr w9, [sp, #off]
-        movz = 0x52800000 | ((mask & 0xffff) << 5) | 10            # mov w10, #mask lo
-        movk = 0x72a00000 | ((mask >> 16) << 5) | 10               # movk w10, #mask hi, lsl #16
-        andw = 0x0a000000 | (10 << 16) | (9 << 5) | 9              # and w9, w9, w10
-        strw = 0xb9000000 | ((off // 4) << 10) | (31 << 5) | 9     # str w9, [sp, #off]
-        g = find_gaps(img, site, 3, used); used.update(g)
-        code = {}
-        def put(gap, ws):
-            for k, w in enumerate(ws): code[gap + k * 4] = w
-        put(g[0], [ldr, movz, b(g[0] + 8, g[1])])
-        put(g[1], [movk, andw, b(g[1] + 8, g[2])])
-        put(g[2], [strw, add, b(g[2] + 8, site + 4)])
-        code[site] = b(site, g[0])
-        for a in sorted(code):
-            out.append((a, struct.unpack_from('<I', img, a)[0], code[a]))
     return out
 
 # Terraforming functions that test the Slumber bit (32) of the per-map attribute table.

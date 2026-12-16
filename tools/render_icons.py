@@ -356,7 +356,6 @@ def load_archive(romfs, name):
     raw = zstandard.ZstdDecompressor().stream_reader(open(os.path.join(romfs, 'Model', name + '.Nin_NX_NVN.zs'), 'rb').read()).read()
     # SARC holding output.bfres
     hl = struct.unpack_from('<H', raw, 4)[0]; doff = struct.unpack_from('<I', raw, 0xc)[0]
-    nn = struct.unpack_from('<H', raw, hl + 6)[0]
     s, e = struct.unpack_from('<II', raw, hl + 0xc + 8)
     return read_bfres(raw[doff + s:doff + e])
 

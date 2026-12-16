@@ -288,9 +288,9 @@ Spawns bridges / inclines at the cursor from HHP's exterior menu, opened on a bo
   height at its middle. Spawn picks within 10 s of D-pad left count even if the spawn timing missed the
   menu opening (it opened slower on a Switch). Not done: collision of a freshly placed building (until
   reload), empty houses / decorations (types not tested).
-- Still to do: Buildings tab (empty houses, shops & services, decorations) with pixel-art icons
-  (`tools/bridges_tab.py` / `bridge_icons.py` show how tabs and icons are added), the D-pad left icon in the
-  editor's D-pad guide (empty left slot), remove the test logging (camera snapshot/diff, zoom logs) before a release.
+- Still to do: empty houses and decorations in the Buildings tab (`tools/bridges_tab.py` / `bridge_icons.py`
+  show how tabs and icons are added). Done since: the Buildings tab's shops and services (v0.65), the D-pad left
+  icon, and the camera test logging (snapshot/diff, zoom logs) is gone (2026-12-16).
 
 #### Live debug channel (spawntest14+)
 `tools/dbg.py` (Windows / Linux) talks to the module through `slumbertoggle/cmd.txt` / `dbg_out.txt` on

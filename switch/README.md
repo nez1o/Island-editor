@@ -58,8 +58,9 @@ threads, files or exceptions on the Switch); run it again when the modkit change
 - Optional test presses: `sd:/modkit/input.txt` as the recomp's `NX_INPUT_SCRIPT` (`22:A:0.2;27:A:0.2`: seconds after
   the first controller read, a button, seconds held).
 - `tools/hidden_run.ps1` runs an emulator on a desktop of its own (no window, no focus, below-normal priority).
+- Each mod's `game.data` is kept in `sd:/modkit/data/<mod>.json`, written when the game saves.
 
-Not yet on the Switch: mod settings and `game.data` are not saved between boots.
+Not yet on the Switch: mod settings (there is no settings page; each setting is its default).
 
 ## Licenses
 

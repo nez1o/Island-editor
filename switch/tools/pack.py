@@ -285,7 +285,7 @@ for folder in config["mods"]:
             if not file.endswith(".luau"):
                 continue
             name = os.path.relpath(os.path.join(at, file), folder).replace(os.sep, "/")
-            if f"{mod}/{name}" in config.get("exclude", []):  # (pack-gyroid-public.json: the private build's file)
+            if f"{mod}/{name}" in config.get("exclude", []):  # e.g. a public pack leaves out gyroid/private.luau
                 continue
             target = os.path.join(out_dir, "mods", mod, name[:-len(".luau")] + ".luauc")
             compile_file(os.path.join(at, file), target)

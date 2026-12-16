@@ -526,7 +526,7 @@ return function(ed)
 
     -- the house borrowed for a spawn menu: any house of the island (not a bridge, incline or placed shop)
     function ed.spawnHouse()
-        if spawn.body ~= 0 and ed.vt(spawn.body) ~= 0 then
+        if spawn.body ~= 0 and table.find(ed.bodies(), spawn.body) then -- still there (a vtable test can't tell)
             return spawn.body
         end
         local found, other = 0, 0

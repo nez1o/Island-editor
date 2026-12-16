@@ -552,15 +552,6 @@ namespace sl {
     bool EditorAppOn() { return FeatureOn("island_editor"); }
     int EditorSlot() { return s_EditorSlot; }
 
-    /* On the main island with the switch on (not while HHP's own play mode runs). */
-    bool EditorMap() {
-        if (!EditorAppOn()) return false;
-        const s16* stage = *reinterpret_cast<s16* const*>(exl::util::modules::GetTargetOffset(StageIdGot));
-        if (!stage || *stage != MainFieldStage) return false;
-        const u8* mode = *reinterpret_cast<u8* const*>(exl::util::modules::GetTargetOffset(PlayModeGot));
-        return !mode || *reinterpret_cast<const u32*>(mode + 0x38) != HhpPlayMode;
-    }
-
     /* On the main island (not while HHP's own play mode runs), whatever the editor switch says. */
     bool EditorMapStage() {
         const s16* stage = *reinterpret_cast<s16* const*>(exl::util::modules::GetTargetOffset(StageIdGot));
@@ -568,6 +559,9 @@ namespace sl {
         const u8* mode = *reinterpret_cast<u8* const*>(exl::util::modules::GetTargetOffset(PlayModeGot));
         return !mode || *reinterpret_cast<const u32*>(mode + 0x38) != HhpPlayMode;
     }
+
+    /* The same, with the editor switch on. */
+    bool EditorMap() { return EditorAppOn() && EditorMapStage(); }
 
     bool EditArea(float* min, float* max) {
         if (!min || !max || !EditorMap()) return false;
@@ -663,6 +657,8 @@ namespace sl {
         return c->x - mx > -1 && c->x - mx < 1 && c->z - mz > -1 && c->z - mz < 1;
     }
 
+    static void WarpOntoLand(float& x, float& z);   /* off roofs and water (with the ground helpers below) */
+
     bool EditorWarpTarget(Vec3f* out) {
         if (!EditorMap() || !s_WarpArmed || !LiveLayout(s_EditLayout)) return false;
         s64 now = nn::os::GetSystemTick().GetInt64Value();
@@ -678,6 +674,7 @@ namespace sl {
         if (wx > IslandMaxX - 5) wx = IslandMaxX - 5;
         if (wz < IslandMinZ + 5) wz = IslandMinZ + 5;
         if (wz > IslandMaxZ - 5) wz = IslandMaxZ - 5;
+        WarpOntoLand(wx, wz);
         Vec3f c = { wx, 0.0f, wz };
         c.y = reinterpret_cast<float (*)(float, float*, u32*, u64)>(exl::util::modules::GetTargetOffset(GroundHeight))(0.0f, &c.x, nullptr, 0);
         *out = c;
@@ -747,7 +744,8 @@ namespace sl {
        (body, wall, roof, door, door decoration, name sign: each keeps its live position as a
        current + previous Vec3f pair; writing both moves the model at once, live-tested). On drop
        the building's save record (20 bytes: type, X, Z in 5-unit cells) moves by the same amount,
-       which the island uses from its next load. Collision stays at the old spot until then. */
+       which the island uses from its next load, and its walkable shape is built again at the new spot
+       (BuildingSlot; a bridge's or incline's once the editor has closed, RebuildShapes). */
     constexpr u32 ActorMgrGlobal   = 0x4b93e08;
     constexpr u32 SaveRootGlobal   = 0x5474040;
     constexpr u32 BuildingBodyVt   = 0x499b1a0;
@@ -1058,23 +1056,6 @@ namespace sl {
         c->dx = tx; c->dz = tz;
     }
 
-    /* Buildings are rebuilt at grass level wherever they go (seen on a Switch: a shop dragged onto
-       the beach hung in the air). Flat ground at 0 or above around (x, z): the middle and 4 points
-       <r> away. */
-    [[maybe_unused]] static bool FlatGroundAt(float x, float z, float r, float* loOut = nullptr, float* hiOut = nullptr) {
-        using HeightFn = float (*)(float, float*, u32*, u64);
-        float lo = 1e9f, hi = -1e9f;
-        for (int k = 0; k < 5; k++) {
-            float pt[3] = { x + (k == 1 ? -r : k == 2 ? r : 0.0f), 0.0f, z + (k == 3 ? -r : k == 4 ? r : 0.0f) };
-            float h = reinterpret_cast<HeightFn>(exl::util::modules::GetTargetOffset(GroundHeight))(0.0f, pt, nullptr, 0);
-            if (h < lo) lo = h;
-            if (h > hi) hi = h;
-        }
-        if (loOut) *loOut = lo;
-        if (hiOut) *hiOut = hi;
-        return lo >= -0.5f && hi - lo <= 1.0f;
-    }
-
     /* 0x70: placement check - anywhere goes on the main island (bridges may stack too). */
     static int StructureOfBody(u8* body);
     static u32 BldValid(BldComp* c, u64, const u8*) { return c->grabbed ? 1 : 0; }   /* SnapBuildingsToGround fixes the height */
@@ -1167,11 +1148,12 @@ namespace sl {
     constexpr float BridgeReach = 28.0f;   /* a bridge is up to 5 tiles long: hover within this of its middle */
     constexpr float InclineReach = 18.0f;
 
-    /* ---- Spawn menu (D-pad left in the island editor) - TEST stage 1: open only ----
+    /* ---- Spawn menu (D-pad left in the island editor) ----
        The exterior menu is a UI sequence the editor starts on X with the hovered building. D-pad left
        in cursor mode arms a spawn: for a moment the hover answers a house even where there is none,
        and an X press is fed in, so the editor opens the menu as usual; it then starts on the Bridges
-       tab and its picks are only logged (house design changes are blocked). */
+       tab, and a pick places that bridge, incline or building at the cursor (SpawnStructure). The
+       borrowed house's own design is never changed. */
     static s64 s_SpawnAt = 0;            /* tick of the D-pad left press (0 = none) */
     static bool s_SpawnArmed = false;    /* the next menu open is a spawn menu */
     static bool s_SpawnMode = false;     /* the open menu is a spawn menu */
@@ -1222,7 +1204,7 @@ namespace sl {
 
     /* 0x7d10d4: the edit camera's point = look-at (0x7f9070) + an offset at *(cam+8)+0x30920. The
        exterior menu zooms in on its house; while it is a spawn menu the camera keeps the offset it
-       had before the menu (logged when it changes, to confirm this is the zoom). */
+       had before the menu. */
     static Vec3f s_CamOffset = {};
     static bool s_CamOffsetSet = false;
     void EditCameraPoint(u8* cam, Vec3f* out) {
@@ -1230,15 +1212,6 @@ namespace sl {
         u8* inner = *reinterpret_cast<u8**>(cam + 8);
         if (!inner) return;
         Vec3f off = *reinterpret_cast<const Vec3f*>(inner + 0x30920);
-        static Vec3f s_Logged = {};
-        static int s_Logs = 0;
-        float ch = (off.x - s_Logged.x) * (off.x - s_Logged.x) + (off.y - s_Logged.y) * (off.y - s_Logged.y) +
-                   (off.z - s_Logged.z) * (off.z - s_Logged.z);
-        if (ch > 0.25f && s_Logs < 80) {
-            s_Logs++; s_Logged = off;
-            Log("camera: offset (%d, %d, %d)%s", (int)(off.x * 10), (int)(off.y * 10), (int)(off.z * 10),
-                (s_SpawnArmed || s_SpawnMode) ? " - spawn menu, kept" : "");
-        }
         if (s_SpawnArmed || s_SpawnMode) {
             if (!s_CamOffsetSet) return;
             out->x += s_CamOffset.x - off.x;
@@ -1272,47 +1245,6 @@ namespace sl {
         u8* cam = *reinterpret_cast<u8**>(self + 8);
         s_DbgCam = cam;
         DbgApplyHolds();
-        /* Diagnostic: which camera fields does the spawn menu change? Snapshot on D-pad left, diff
-           1.2 s later (values that moved, at most 80 lines). */
-        constexpr u32 SnapSize = 0x38000;
-        alignas(16) static u8 s_Snap[SnapSize];
-        static s64 s_SnapAt = 0;
-        static bool s_Diffed = true;
-        if (cam && s_SpawnAt && s_SpawnAt != s_SnapAt && SpawnWithin(0, 50)) {
-            memcpy(s_Snap, cam, SnapSize);
-            s_SnapAt = s_SpawnAt; s_Diffed = false;
-            Log("camera: snapshot at D-pad left (cam %lx)", (unsigned long)(uintptr_t)cam);
-        }
-        if (cam && !s_Diffed && s_SnapAt == s_SpawnAt && !SpawnWithin(0, 1200)) {
-            s_Diffed = true;
-            int n = 0;
-            for (u32 o = 0; o + 4 <= SnapSize && n < 80; o += 4) {
-                u32 ia = *reinterpret_cast<const u32*>(s_Snap + o), ib = *reinterpret_cast<const u32*>(cam + o);
-                if (ia == ib) continue;
-                float a = *reinterpret_cast<const float*>(s_Snap + o), b = *reinterpret_cast<const float*>(cam + o);
-                bool fa = (ia & 0x7f800000) != 0x7f800000 && (a > 1e-4f || a < -1e-4f) && a < 1e5f && a > -1e5f;
-                bool fb = (ib & 0x7f800000) != 0x7f800000 && (b > 1e-4f || b < -1e-4f) && b < 1e5f && b > -1e5f;
-                if (fa || fb) {
-                    float d = a - b; if (d < 0) d = -d;
-                    if (d < 0.05f) continue;
-                    Log("camera: +%x  %d -> %d (/100)", o, (int)(a * 100), (int)(b * 100));
-                } else if (ia < 0x10000 && ib < 0x10000) {
-                    Log("camera: +%x  int %d -> %d", o, (int)ia, (int)ib);
-                } else continue;
-                n++;
-            }
-            Log("camera: diff done, %d changes listed", n);
-        }
-        static Vec3f s_Logged = {};
-        static int s_Logs = 0;
-        float ch = (v->x - s_Logged.x) * (v->x - s_Logged.x) + (v->y - s_Logged.y) * (v->y - s_Logged.y) +
-                   (v->z - s_Logged.z) * (v->z - s_Logged.z);
-        if (ch > 0.01f && s_Logs < 120) {
-            s_Logs++; s_Logged = *v;
-            Log("camera: zoom (%d, %d, %d) /100, preset %d, t %d%s", (int)(v->x * 100), (int)(v->y * 100), (int)(v->z * 100),
-                cam ? *reinterpret_cast<s32*>(cam + 0x315e4) : -1, (int)(*reinterpret_cast<float*>(self + 0x10) * 100),
-                (s_SpawnArmed || s_SpawnMode) ? " - spawn menu, kept" : "");
-        }
         if (s_SpawnArmed || s_SpawnMode) {
             if (s_CamZoomSet) *v = s_CamZoom;
             return;
@@ -1387,13 +1319,7 @@ namespace sl {
     void EditWaterfall(float x, float z);
     bool TerraEraseAt(float x, float z, bool water);
     void EditWaterfallRemove(float x, float z);
-    /* Path mode tools (sai): D-pad down in the editor's path mode switches what A lays / erases:
-       0 path (the game's own), 1 cliff, 2 water, 3 waterfall. Editor state +0x3c0 = 0x13 in path mode. */
-    int s_PathTool = 0;
     int s_TfReleaseMs = 35, s_TfRepeatMs = 25;   /* A counts as released after this; same-tile re-press guard (live-tunable; 600 made quick re-presses wait a second, sai) */
-    [[maybe_unused]] static bool RoadMode() {
-        return LiveLayout(s_EditLayout) && *reinterpret_cast<const u32*>(s_EditLayout + 0x3c0) == 0x13;
-    }
     void EditorPad(void* states, int count) {
         if (!states || count <= 0 || !EditorMap() || s_EditClosing) return;
         u8* s = reinterpret_cast<u8*>(states);
@@ -2338,12 +2264,12 @@ namespace sl {
        shown. 0x3036870(strip, desc) builds the tabs from it; 0x30358c0(strip, params) binds
        the tab buttons, params +0x14 = how many buttons (5, from 0x340abf0). 0x3033694(button,
        kind) sets a tab's icon: tab type 0x16 maps the five kinds to Pattern frames 0-4.
-       The romfs (tools/bridges_tab.py) adds button L_Category_05, CategoryNum frame 5 (6 tabs),
-       Pattern frame 5 (bridge icon) and label 1290 "Bridges". Here: on the main island the menu
-       gets a 6-entry descriptor, 6 buttons, and the bridge kind shows Pattern frame 5. The menu
-       keeps its current tab at +0x1c290 and clamps it to 0-4 when it fills the grid, so for now
-       the Bridges tab shows the Shape grid and picks made there are ignored.
-       NOT YET TESTED IN GAME. */
+       The romfs (tools/bridges_tab.py) adds three tabs: buttons L_Category_05-07, CategoryNum and
+       Pattern frames for them, and labels 1290 "Bridges", 1291 "Inclines", 1292 "Buildings". Here: on
+       the main island the menu gets an 8-entry descriptor and 8 buttons, and each of our kinds shows
+       its own Pattern frame. The menu keeps its current tab at +0x1c290 and clamps it to 0-4 when it
+       fills the grid; the extra tabs borrow tab 0's grid and fill it with their own cells (below).
+       Tested in game (v0.63 bridges and inclines, v0.65 buildings). */
     constexpr u32 HomeTabDesc        = 0x4a33ed0;   /* { u64 count, entry* } */
     constexpr u32 HomeTabEntrySize   = 0x70;
     constexpr u32 BridgeTabKind      = 0x7f;        /* not one of the game's kinds (0x2a-0x2f) */
@@ -2364,8 +2290,9 @@ namespace sl {
         return desc == reinterpret_cast<const void*>(Main(HomeTabDesc)) && EditorMap();
     }
 
-    /* The 6-tab descriptor: the game's five tabs, then Bridges (a copy of Roof with its own kind
-       and label). Built from the live table each time, so it follows the game's static init. */
+    /* The 8-tab descriptor: the game's five tabs, then Bridges, Inclines and Buildings (copies of
+       Roof with their own kind and label). Built from the live table each time, so it follows the
+       game's static init. */
     const void* HomeTabs(const void* gameDesc) {
         const HomeTabDescT* g = reinterpret_cast<const HomeTabDescT*>(gameDesc);
         if (!g || g->count != 5 || !g->entries) return gameDesc;
@@ -2390,14 +2317,14 @@ namespace sl {
 
     void HomeTabButtonsBegin(bool on) { s_HomeTabButtons = on && EditorMap(); }
 
-    /* 0x30358c0 params while 0x340abf0 binds the tab buttons: 5 -> 6 buttons. */
+    /* 0x30358c0 params while 0x340abf0 binds the tab buttons: 5 -> 8 buttons. */
     void HomeTabButtonParams(u8* params) {
         if (!s_HomeTabButtons || !params) return;
         u32* n = reinterpret_cast<u32*>(params + 0x14);
         if (*n == 5) { *n = HomeTabCount; Log("bridges: %d tab buttons", HomeTabCount); }
     }
 
-    /* After 0x3033694 put frame 0 on an unknown kind: the bridge kind gets Pattern frame 5
+    /* After 0x3033694 put frame 0 on an unknown kind: our kinds get their Pattern frames 5-7
        (same calls as the end of 0x3033694). */
     void HomeTabIcon(u8* btn, u32 kind) {
         int tab = kind == BridgeTabKind ? BridgeTab : kind == InclineTabKind ? InclineTab : kind == BuildingsTabKind ? BuildingsTab : -1;
@@ -2421,9 +2348,9 @@ namespace sl {
 
     /* 0x2fe5370(bar, tab count, selected): plays the bar's CategoryNum animation at frame
        <count> when the animation is that long, else to its end. Frame f lays out f + 1 tabs (the
-       game always had 5 tabs, so it always ran "to the end", frame 4). With the 6-frame animation
-       that would be wrong both ways (6 tabs: end; 5 tabs in HHP: frame 5 = 6-tab layout), so the
-       house menu's bar (remembered when its tabs are set) gets frame count - 1. */
+       game always had 5 tabs, so it always ran "to the end", frame 4). With the longer animation
+       that would be wrong both ways (8 tabs: its end; 5 tabs in HHP: frame 5 = a 6-tab layout), so
+       the house menu's bar (remembered when its tabs are set) gets frame count - 1. */
     /* The bar is created after the tabs are set, so the strip is remembered and its bar
        (strip +0x20) looked up when needed; the tab-changed handler also re-applies the layout. */
     static u8* s_HomeStrip = nullptr;
@@ -2614,28 +2541,6 @@ namespace sl {
     }
 
     static void LogRecord(const char* what, const u8* r);
-
-    /* TEST (spawn stage 2a): the facts needed to write a new record - the cursor, every building
-       record, and where each bridge / incline / house body really stands. Read-only. */
-    [[maybe_unused]] static void SpawnDump() {
-        if (LiveLayout(s_EditLayout)) {
-            const Vec3f* c = reinterpret_cast<const Vec3f*>(s_EditLayout + LayoutCursor);
-            Log("spawn dump: cursor %d %d %d", (int)c->x, (int)c->y, (int)c->z);
-        }
-        u8* recs = BuildingRecords();
-        if (recs) for (int i = 0; i < 47; i++) {
-            char tag[16];
-            snprintf(tag, sizeof(tag), "rec %02d", i);
-            LogRecord(tag, recs + i * 0x14);
-        }
-        ForEachActor([&](u8* a) {
-            if (VtOf(a) != BuildingBodyVt) return;
-            const Vec3f* p = reinterpret_cast<const Vec3f*>(a + 0x7f0);
-            u32 idx = *reinterpret_cast<u32*>(a + ActorRecordIndex);
-            u32 rot = *reinterpret_cast<u32*>(*reinterpret_cast<u8**>(a + ActorTransform) + 0x2b4);
-            Log("spawn dump: body rec %d kind %d at %d %d %d rot %x", (int)idx, StructureOfBody(a), (int)p->x, (int)p->y, (int)p->z, rot);
-        });
-    }
 
     /* Building body of a bridge or incline: its record (body +0x174) has type 26 / 27. */
     static int StructureOfBody(u8* body) {
@@ -3704,7 +3609,8 @@ namespace sl {
     static TfJob s_TfJobs[32];
     static std::atomic<int> s_TfJobHead{0}, s_TfJobTail{0};
     void EditTerraformQueue(float x, float z, bool water, bool down, int corner) {
-        /* the same press can arrive through more than one controller read: drop a repeat within 250 ms */
+        /* the same press can arrive through more than one controller read: drop a repeat of the same
+           tile within s_TfRepeatMs */
         static s64 s_LastAt = 0; static TfJob s_Last{};
         s64 now = NowTick();
         if (now - s_LastAt < MsTicks(s_TfRepeatMs) && s_Last.x == x && s_Last.z == z && s_Last.water == water && s_Last.down == down &&
@@ -3873,13 +3779,6 @@ namespace sl {
         return r;
     }
 
-
-    /* Path mode with a terraform tool: the editor's road step (0x13e12b8 checks the road request with
-       0x21e3bbc, then state 4 runs 0x1292d64 / 0x1293458 on the same land-making block) gets our
-       cliff / water check instead, so A, hold-and-drag and lay / erase work like paths. Lay / erase is
-       decided on the first tile: erase = the tile is water (water tools) or a cliff top with a lower
-       side (cliff); editor +3748 = decided, +3744 = 1 lay / 2 erase. */
-    static bool s_RoadWater = false, s_RoadQuiet = false;
     static bool IsWaterHeight(float h) { int v = (int)(h + 100.5f) - 100; return ((v % 15) + 15) % 15 == 3; }
     /* Lay or remove, decided on the first tile of a stroke: water tools remove on water, the cliff tool
        on a raised tile with a lower side. */
@@ -3891,46 +3790,36 @@ namespace sl {
         for (auto& n : k_N) if (GroundAt(tx + n[0], tz + n[1]) < ht - LevelHeight + 4.0f) return true;
         return false;
     }
-    void RoadCheck(exl::hook::InlineCtx* ctx) {
-        if (!s_PathTool || !EditorMap()) return;
-        u8* ed = reinterpret_cast<u8*>(ctx->X[19]);
-        u8* blk = reinterpret_cast<u8*>(ctx->X[20]) - 0x1c0;
-        float tx = (float)(int)ctx->X[22] * 10.0f + 5.0f, tz = (float)(int)ctx->X[23] * 10.0f + 5.0f;
-        bool water = s_PathTool >= 2;
-        u32 mode = *reinterpret_cast<u32*>(ed + 3744);
-        float ht = GroundAt(tx, tz);
-        if (!ed[3748]) {
-            bool erase = false;
-            if (water) erase = IsWaterHeight(ht);
-            else if (!IsWaterHeight(ht) && ht > LevelHeight - 1.0f) {
-                static const float k_N[4][2] = { { 0, -10 }, { -10, 0 }, { 10, 0 }, { 0, 10 } };
-                for (auto& n : k_N) if (GroundAt(tx + n[0], tz + n[1]) < ht - LevelHeight + 4.0f) erase = true;
-            }
-            mode = erase ? 2 : 1;
-            ed[3748] = 1;
-            *reinterpret_cast<u32*>(ed + 3744) = mode;
+
+    /* Where B puts the player (EditorWarpTarget), as the Luau port does: not onto a house's or shop's
+       roof (in front of its door instead), and not into the sea (the sand is at -4, the surf at -12),
+       a river or a pond (the nearest dry spot within 60, north first: away from the beach). Bridges
+       and inclines are fine to stand on. */
+    static u8* HouseAt(float x, float z) {
+        u8* body = nullptr;
+        ForEachActor([&](u8* a) {
+            if (body || VtOf(a) != BuildingBodyVt || StructureOfBody(a)) return;
+            const Vec3f* p = reinterpret_cast<const Vec3f*>(a + 0x7f0);
+            if (x >= p->x - 20 && x < p->x + 20 && z >= p->z - 25 && z < p->z + 25) body = a;
+        });
+        return body;
+    }
+    static bool DryAt(float x, float z) { float h = GroundAt(x, z); return h > -8.0f && !IsWaterHeight(h); }
+    static float Within(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+    static void WarpOntoLand(float& x, float& z) {
+        if (u8* b = HouseAt(x, z)) {
+            const Vec3f* p = reinterpret_cast<const Vec3f*>(b + 0x7f0);
+            x = p->x;
+            z = p->z + 30 < IslandMaxZ - 5 ? p->z + 30 : IslandMaxZ - 5;
         }
-        bool down = mode == 2;
-        (void)blk;
-        /* our own job queue does the check + apply (the game's road state machine refused it); the game
-           then takes its "can't" exit, kept quiet by RoadQuiet */
-        if (s_PathTool == 3 && !down) EditWaterfall(tx, tz);
-        else EditTerraformQueue(tx, tz, water, down);
-        s_RoadQuiet = true;
-        ctx->X[0] = 0;
-    }
-    /* 0x21e3c80 (the road step calls it after a failed check; bit 0 set = leave quietly, no "can't"
-       sound / message). Hooked at its entry: an inline hook on the tbnz after the call crashed. */
-    bool RoadQuietTake() {
-        if (!s_RoadQuiet) return false;
-        s_RoadQuiet = false;
-        return true;
-    }
-    /* After the editor's apply (0x13e14f0): water needs the apply twice more. */
-    void RoadApplied(exl::hook::InlineCtx* ctx) {
-        if (!s_PathTool || !s_RoadWater) return;
-        s_RoadWater = false;
-        s_ETf.blk = reinterpret_cast<u8*>(ctx->X[22]); s_ETf.water = true; s_ETf.steps = 1; s_ETf.wait = s_TfStepWait;
+        if (DryAt(x, z)) return;
+        for (int r = 5; r <= 60; r += 5)
+            for (int k = 0; k < 16; k++) {
+                float a = k * 3.14159265f / 8;
+                float tx = Within(x + r * __builtin_sinf(a), IslandMinX + 5, IslandMaxX - 5);
+                float tz = Within(z - r * __builtin_cosf(a), IslandMinZ + 5, IslandMaxZ - 5);
+                if (DryAt(tx, tz) && !HouseAt(tx, tz)) { x = tx; z = tz; return; }
+            }
     }
 
     void EditTerraformTickExt() { EditTerraformTick(); }
@@ -4972,9 +4861,6 @@ HOOK_DEFINE_TRAMPOLINE(EditCursorCentre) {
     }
 };
 
-/* "Can the held item go here?" (x0 = drag holder; +0x88 set = cache the answer at +0x78).
-   0x13f20f8 puts the item at the target when this says yes, else back where it came from.
-   On the main island the answer is always yes (the game's own check still runs first). */
 /* XLink keyword search (ctx, name) -> asset and emit (obj, {vt, asset, flag}, handle*): recorded for
    dbg "xrec" / "xlog". */
 HOOK_DEFINE_TRAMPOLINE(XLinkSearch) {
@@ -4999,6 +4885,9 @@ HOOK_DEFINE_TRAMPOLINE(EditAreaFx) {
     }
 };
 
+/* "Can the held item go here?" (x0 = drag holder; +0x88 set = cache the answer at +0x78).
+   0x13f20f8 puts the item at the target when this says yes, else back where it came from.
+   On the main island the answer is always yes (the game's own check still runs first). */
 HOOK_DEFINE_TRAMPOLINE(EditCanPlace) {
     static u32 Callback(u8* holder, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7) {
         u32 r = Orig(holder, a1, a2, a3, a4, a5, a6, a7);
@@ -5051,11 +4940,6 @@ HOOK_DEFINE_TRAMPOLINE(EditCameraZoomHook) {
 static bool PaneNamed(u64 p, const char* want) {
     return p && !(p & 7) && strncmp(reinterpret_cast<const char*>(p + 0xb0), want, 24) == 0;
 }
-HOOK_DEFINE_INLINE(RoadCheckHook) { static void Callback(exl::hook::InlineCtx* ctx) { sl::RoadCheck(ctx); } };
-HOOK_DEFINE_TRAMPOLINE(RoadQuiet) {
-    static u32 Callback(void* a, void* b, void* c, void* d) { return sl::RoadQuietTake() ? 1u : Orig(a, b, c, d); }
-};
-HOOK_DEFINE_INLINE(RoadAppliedHook) { static void Callback(exl::hook::InlineCtx* ctx) { sl::RoadApplied(ctx); } };
 HOOK_DEFINE_INLINE(ThemeBannerHide) {
     static void Callback(exl::hook::InlineCtx* ctx) {
         if (!sl::EditorMap()) return;

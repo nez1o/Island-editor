@@ -23,7 +23,6 @@ import sys, os, struct, io, zstandard
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import evfl                     # pip package "evfl" (work-tools\lib2 on PYTHONPATH)
-from evfl.common import StringHolder
 from evfl.container import Container
 
 ROMFS, BASE_FLOW, OUT = sys.argv[1:4]
@@ -141,7 +140,6 @@ def patch_messages(entries):
             # ascending order, i.e. before the file's last entry ("999").
             pos = next((i for i, x in enumerate(entries) if x[0] > lab and '_' not in x[0]), len(entries))
             entries.insert(pos, e)
-    q_attr = None  # set per message below
     plain = question_attr(by['201'][1], 0)
     for p, page in enumerate(PAGES):
         choices = [label + '.' for _, label in page]

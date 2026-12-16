@@ -1,5 +1,4 @@
 # BC4 (one channel) encode / decode for small UI textures (the tab icons are 128x128 BC4 masks).
-import struct
 
 def palette(r0, r1):
     if r0 > r1: return [r0, r1] + [((7 - i) * r0 + i * r1 + 3) // 7 for i in range(1, 7)]

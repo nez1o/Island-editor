@@ -237,12 +237,14 @@ local function switch(name, label, help)
     return { label = label, help = help, get = function() return on(name) end, set = function(value) set(name, value) end }
 end
 
--- The phone app can be switched off in the menu: the settings' Mods page (F1) brings it back (the original's
--- toggles.txt). Whichever of the two changed last is what counts.
+-- The phone app can be switched off in the menu until the game starts again; at each start, and when it is changed,
+-- the settings' Mods page (F1, the original's toggles.txt) is what counts. So the menu can't be lost where there is
+-- no settings page to bring it back (the Switch: its setting is always the default, on).
 local settings = game.settings({
     { "phoneApp", true, name = "Gyroid's menu in the phone", info = "The Gyroid's menu app in the NookPhone, after the game's apps" },
 })
 local settingNow = settings.phoneApp
+set("phoneApp", settingNow)
 game.onFrame(function()
     if settings.phoneApp ~= settingNow then
         settingNow = settings.phoneApp
@@ -266,7 +268,7 @@ local rows = {
     switch("slumberTerraform", "Slumber terraforming", "Experimental: terraform with Slumber Island's rules on your island."),
     rules.nearTrees,
     require("./weather")(state)[1],
-    switch("phoneApp", "Slumber phone app", "This app. Off removes it from the phone; the Mods page of the settings (F1) brings it back."),
+    switch("phoneApp", "Slumber phone app", "This app. Off removes it from the phone until the game starts again; the settings' Mods page (F1 on PC) keeps it off."),
     terraformRows[1],
     terraformRows[2],
     switch("slumberHud", "Slumber HUD + build modes", "Slumber's fence / helper / bag HUD on your island, + switches the build mode."),
@@ -286,7 +288,8 @@ local rows = {
     switch("terraformAnywhere", "Terraform anywhere", "Cliffs and water almost anywhere: the terraforming rules skipped, but building ground and waterfalls still count. Back up your save."),
     switch("editorTerraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (+ picks cliffs / waterscaping / waterfall, A builds, Y takes away, hold to drag; cliffs go up and down a level a press)."),
     switch("fencesAnywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)."),
-    switch("decorate", "Decorate any house", "Everyone can decorate any house, also with others on the island."),
+    switch("decorate", "Decorate any house", if PRIVATE then "Everyone can decorate any house, also with others on the island."
+        else "Decorate any resident's house on your island, not only your own."),
     switch("cheapBridges", "1-bell bridges & inclines", "Bridge and incline kits cost 1 bell at Resident Services."),
 }
 

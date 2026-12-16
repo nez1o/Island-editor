@@ -472,6 +472,7 @@ return function(state)
         padHeld = now
         if not editorUp() or not editorMap() or closing then
             swallowed, turnStick, zoomStick, moveStick = 0, 0, 0, 0
+            table.clear(feeds) -- (a press fed in just before the editor closed is not for its next opening)
             return
         end
         turnStick, zoomStick, moveStick = 0, 0, 0

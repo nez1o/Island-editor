@@ -331,12 +331,12 @@ return function(state)
         if not on("slumberDpad") or bit32.band(mem.read("u32", player + INPUT), SLUMBER_KEYS) == 0 then
             return original(player)
         end
-        local stageAt, table = ptr(game.base + STAGE_GOT), ptr(game.base + ATTR_GOT)
+        local stageAt, attrs = ptr(game.base + STAGE_GOT), ptr(game.base + ATTR_GOT)
         local stage = if stageAt ~= 0 then mem.read("s16", stageAt) else -1
-        if table == 0 or stage < 0 or stage > 0xff then
+        if attrs == 0 or stage < 0 or stage > 0xff then
             return original(player)
         end
-        local at = table + stage * 8 + 4
+        local at = attrs + stage * 8 + 4
         local was = mem.read("u32", at)
         if bit32.band(was, 1) ~= 0 then -- a Slumber Island: the game's own
             return original(player)

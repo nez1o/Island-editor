@@ -28,11 +28,11 @@ return function(state)
     end
 
     local function isSlumber(stage) -- attribute bit 32: a Slumber Island, which keeps its own pick
-        local table = ptr(game.base + ATTR_GOT)
-        if table == 0 or stage < 0 or stage > 0xff then
+        local attrs = ptr(game.base + ATTR_GOT)
+        if attrs == 0 or stage < 0 or stage > 0xff then
             return false
         end
-        return bit32.band(mem.read("u32", table + stage * 8 + 4), 1) ~= 0
+        return bit32.band(mem.read("u32", attrs + stage * 8 + 4), 1) ~= 0
     end
 
     local function build()
