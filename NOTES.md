@@ -221,6 +221,11 @@ HHP's outdoor editor on the main island, from a phone app in the hidden DIY Reci
     `ed.slotBuilder` in `recomp/gyroid/buildings.luau`), never a fixed one. A bridge or incline grabbed and
     dropped in the editor used the house builder until 2026-12-16 (clipping at its ends, a box at its sides);
     a drop now also queues it for `RebuildShapes`, as the editor's play mode builds none of their shapes.
+  - Rule: furniture moved in the editor is made solid again once the editor has closed: every
+    `FtrActorMgrModeOutdoor` (child of `FtrActorMgr` 0x48a5888, vtable 0x48a5ce0) gets +0x280 / +0x281 = 1, the
+    "look at the item layers again" request the Horizons modkit's `acnh.placeFurniture` uses (`RescanFurniture`
+    in `main.cpp`, `rescanFurniture` in `structures.luau`). Reported 2026-12-16: a crate moved together with a
+    wheelbarrow could be walked into. Not yet confirmed in game.
   - Hook pool: the extra trampolines needed `JitSize` 0x8000 (`setting.hpp`); running out hangs at boot.
 - Not done: Tom Nook-style moves of villager houses (record move alone made the house invisible), camera zoom/tilt
   (rewriting the pose each frame jittered).

@@ -538,6 +538,7 @@ namespace sl {
     static bool s_WarpArmed     = false;    /* editor has run: closing it may warp the player */
     static float s_WarpX = 0, s_WarpZ = 0;  /* cursor before closing re-centres it */
     static bool s_EditorClosed = false;     /* the editor just closed (its warp ran) */
+    static bool s_FurnitureRescan = false;  /* the editor closed: furniture looked at again (RescanFurniture) */
     static s64 s_CursorBAt = 0;             /* B pressed in the editor's cursor mode (no menu open): a real close */
     static bool ClosedWithB() {
         return s_CursorBAt && nn::os::GetSystemTick().GetInt64Value() - s_CursorBAt < (s64)nn::os::GetSystemTickFrequency() * 5;
@@ -690,6 +691,7 @@ namespace sl {
         }
         Log("island editor: player moved to the cursor (%d, %d)", (int)c.x, (int)c.z);
         s_EditorClosed = true;
+        s_FurnitureRescan = true;
         return true;
     }
 
@@ -2929,6 +2931,15 @@ namespace sl {
        re-marks the tiles (0x12620a0). (0x2a3a450 is the house builder: a box you can't walk on.) SlotBuilderOf. */
     constexpr u32 PlayModeTableGot  = 0x4abbf90;
 
+    /* The play mode's index in the game's table: 1 / 0x32 on the main island, else the editor's (0 if unknown). */
+    static u32 PlayModeIndex() {
+        u8* tbl = *reinterpret_cast<u8**>(Main(PlayModeTableGot));
+        if (!tbl) return 0;
+        u32 h = PlayModeHash();
+        for (u32 i = 0; i < 0x39; i++) if (reinterpret_cast<u32*>(tbl + 8)[i] == h) return i;
+        return 0;
+    }
+
     static void RebuildShapes() {
         if (!s_ShapePending) { s_ShapeWait = 0; return; }
         if (!s_EditorClosed || !EditorMapStage()) { s_ShapeWait = 0; return; }   /* editor still open */
@@ -2937,8 +2948,7 @@ namespace sl {
         u8* tbl = *reinterpret_cast<u8**>(Main(PlayModeTableGot));
         u8* recs = BuildingRecords();
         if (!field || !tbl || !recs) return;
-        u32 h = PlayModeHash(), mi = 0;
-        for (u32 i = 0; i < 0x39; i++) if (reinterpret_cast<u32*>(tbl + 8)[i] == h) { mi = i; break; }
+        u32 h = PlayModeHash(), mi = PlayModeIndex();
         if (mi != 1 && mi != 0x32) { if (s_ShapeWait == 20) Log("bridges: shape rebuild waits (play mode %u)", mi); s_ShapeWait = 19; return; }
         using RemoveFn = void (*)(u8*, u32, u32);
         using CreateFn = u64 (*)(u8*, u32, u32);
@@ -2976,6 +2986,39 @@ namespace sl {
         s_ShapeWait = 0;
         s_EditorClosed = false;
         SyncSaveCopies();
+    }
+
+    /* Furniture moved in the editor: the editor writes the field's item layers itself, and the island's outdoor
+       furniture manager (FtrActorMgrModeOutdoor, a child of FtrActorMgr) builds an item's actor and collision from
+       them only when asked to look again (+0x280 / +0x281, as the Horizons modkit's acnh.placeFurniture does).
+       Without it a moved item could be walked through until the island was reloaded (a crate moved together with a
+       wheelbarrow, reported 2026-12-16). Rule: after every editing session on the island, ask it to look again. */
+    constexpr u32 FtrActorMgrVtable = 0x48a5888;
+    constexpr u32 FtrOutdoorVtable  = 0x48a5ce0;
+    constexpr u32 ActorChildren     = 0xa8;    /* OffsetList: node {prev, next} at +0, offset (s32) at +0x14 */
+    constexpr u32 FtrRescan         = 0x280;   /* rescanAsked, rescanSeen at +0x281 */
+    static int s_FurnitureWait = 0;
+
+    static void RescanFurniture() {
+        if (!s_FurnitureRescan || !EditorMapStage()) { s_FurnitureWait = 0; return; }
+        if (++s_FurnitureWait < 20) return;                              /* let the closing settle */
+        u32 mi = PlayModeIndex();
+        if (mi != 1 && mi != 0x32) { s_FurnitureWait = 19; return; }    /* back in the island's play mode first */
+        int asked = 0;
+        ForEachActor([&](u8* a) {
+            if (VtOf(a) != FtrActorMgrVtable) return;
+            u8* list = a + ActorChildren;
+            s32 offset = *reinterpret_cast<s32*>(list + 0x14);
+            u8* node = *reinterpret_cast<u8**>(list + 8);
+            for (int n = 0; node && node != list && n < 64; n++) {
+                u8* child = node - offset;
+                if (VtOf(child) == FtrOutdoorVtable) { child[FtrRescan] = 1; child[FtrRescan + 1] = 1; asked++; }
+                node = *reinterpret_cast<u8**>(node + 8);
+            }
+        });
+        Log("island editor: furniture looked at again (%d)", asked);
+        s_FurnitureRescan = false;
+        s_FurnitureWait = 0;
     }
 
     static void RememberOverride(int idx, u16 oldId, u16 newId) {
@@ -3545,6 +3588,7 @@ namespace sl {
         KeepNew();
         KeepOverrides();
         RebuildShapes();
+        RescanFurniture();
         if (s_BridgeSwap.frames >= 0 && ++s_BridgeSwap.frames >= 4) FinishBridgeSwap();
         if (s_HomeMenu && !EditorMap()) s_HomeMenu = nullptr;
         if (u8* m = s_RefillMenu) {

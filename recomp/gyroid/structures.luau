@@ -427,6 +427,20 @@ return function(ed)
     -- As the island's load builds them: the slot emptied (0x2a3cfa0), then the type's own builder (bridges 0x2a3aef0,
     -- inclines 0x2a3b680, houses and shops 0x2a3a450); in the main island's play mode only
 
+    local function islandPlayMode() -- the main island's own play mode (1 or 0x32), not the editor's
+        local modes = ptr(game.base + PLAY_MODES_GOT)
+        if modes == 0 then
+            return false
+        end
+        local hash = ed.playModeHash()
+        for i = 0, 0x38 do
+            if mem.read("u32", modes + 8 + i * 4) == hash then
+                return i == 1 or i == 0x32
+            end
+        end
+        return false
+    end
+
     local function rebuildShapes()
         if next(shapePending) == nil or not ed.editorClosed or not ed.stage() then
             shapeWait = 0
@@ -440,14 +454,8 @@ return function(ed)
         if field == 0 or modes == 0 or not recs then
             return
         end
-        local hash, mode = ed.playModeHash(), 0
-        for i = 0, 0x38 do
-            if mem.read("u32", modes + 8 + i * 4) == hash then
-                mode = i
-                break
-            end
-        end
-        if mode ~= 1 and mode ~= 0x32 then
+        local hash = ed.playModeHash()
+        if not islandPlayMode() then
             shapeWait = 19
             return
         end
@@ -467,6 +475,49 @@ return function(ed)
         shapeWait = 0
         ed.editorClosed = false
         ed.syncSaveCopies()
+    end
+
+    -- ---- furniture, once the editor has closed ----------------------------------------------------------------------
+    -- The editor moves items in the field's item layers itself. The island's outdoor furniture manager
+    -- (FtrActorMgrModeOutdoor) builds an item's actor and collision from those layers only when it is asked to look at
+    -- them again (+0x280 / +0x281, as the modkit's acnh.placeFurniture does). Without that a moved item could be walked
+    -- through until the island was reloaded (a crate moved together with a wheelbarrow, reported 2026-12-16).
+    -- Rule: after any editing session on the island, ask every outdoor furniture manager to look again.
+    local FTR_MGR_VT, FTR_OUTDOOR_VT, CHILDREN, RESCAN = 0x48a5888, 0x48a5ce0, 0xa8, 0x280
+    local rescanDue, rescanWait = false, 0
+
+    local function rescanFurniture()
+        if ed.layout() ~= 0 then -- editing: once it closes
+            rescanDue, rescanWait = ed.map(), 0
+            return
+        end
+        if not rescanDue or not ed.stage() then
+            return
+        end
+        rescanWait += 1
+        if rescanWait < 20 or not islandPlayMode() then -- the closing settles first, back in the island's play mode
+            return
+        end
+        local asked = 0
+        ed.actors(function(a)
+            if ed.vt(a) == FTR_MGR_VT then
+                local list = a + CHILDREN
+                local offset = mem.read("s32", list + 0x14)
+                local node, n = ptr(list + 8), 0
+                while node ~= 0 and node ~= list and n < 64 do
+                    local child = node - offset
+                    if ed.vt(child) == FTR_OUTDOOR_VT then
+                        mem.write("u8", child + RESCAN, 1)
+                        mem.write("u8", child + RESCAN + 1, 1)
+                        asked += 1
+                    end
+                    node, n = ptr(node + 8), n + 1
+                end
+            end
+            return false
+        end)
+        print(`island editor: furniture looked at again ({asked})`)
+        rescanDue, rescanWait = false, 0
     end
 
     -- ---- the buttons: Y removes, ZL turns, ZR resizes what's near the cursor (those presses hidden from the game);
@@ -546,5 +597,6 @@ return function(ed)
         keepNew()
         keepOverrides()
         rebuildShapes()
+        rescanFurniture()
     end)
 end
