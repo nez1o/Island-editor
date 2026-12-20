@@ -358,8 +358,36 @@ return function(ed)
         mem.write("s32", owner + 0x5b8, 3)
         mem.write("s32", owner + 0x5bc, 3)
         mem.write("u64", body + EDIT_COMP, c)
-        info[c] = { parts = {}, startX = 0, startZ = 0, dx = 0, dz = 0 }
+        info[c] = { parts = {}, startX = 0, startZ = 0, dx = 0, dz = 0, h = ed.handle(body) }
         return c
+    end
+
+    -- The component's body, live: a drop rebuilds the building and deletes the old body (respawnTick) while the
+    -- game may still hold this component (picked up again at once: the grab is refused while it is rebuilt). Then the
+    -- rebuilt body, if it has no component of its own; else nil. Read from a deleted body, its place was the island's
+    -- corner: the cursor went out to sea.
+    local function bodyOf(c)
+        local body = mem.read("u64", c + 0x60)
+        if body == 0 then
+            return nil
+        end
+        local i = info[c]
+        local h = if i and i.h then i.h else ed.handle(body)
+        if h ~= 0 and ed.actorOf(h) == body then
+            return body
+        end
+        local nh = if h ~= 0 then ed.follow(h) else 0
+        local nb = if nh ~= 0 and nh ~= h then ed.actorOf(nh) else 0
+        if nb == 0 or nb == body or mem.read("u64", nb + EDIT_COMP) ~= 0 then
+            return nil
+        end
+        mem.write("u64", c + 0x60, nb)
+        mem.write("u64", mem.read("u64", c + 8) + TRANSFORM, ptr(nb + TRANSFORM))
+        mem.write("u64", nb + EDIT_COMP, c)
+        if i then
+            i.h = nh
+        end
+        return nb
     end
 
     local function shift(i, dx, dz, dy)
@@ -640,7 +668,10 @@ return function(ed)
     -- ---- the component's slots -----------------------------------------------------------------------------------
 
     local function posOf(c) -- 0x20: the square's middle (under a held one, as the game reports its house)
-        local body = mem.read("u64", c + 0x60)
+        local body = bodyOf(c)
+        if not body then -- gone: where it was last
+            return c + 0x68
+        end
         if ed.borrowed and ed.borrowed(body) and ed.spawn.cam then -- a build menu's house: at the cursor, out of sight
             local cam = ed.spawn.cam
             writeVec(c + 0x68, vector.create(cam.x, readVec(body + POS).y - 1000, cam.z))
@@ -654,7 +685,7 @@ return function(ed)
     end
 
     local function grab(c) -- 0x58: the building's actors around the body
-        local body = mem.read("u64", c + 0x60)
+        local body = bodyOf(c) or 0
         if mem.read("s32", c + 0x10) == 1 or body == 0 then
             return false
         end
@@ -694,7 +725,7 @@ return function(ed)
     end
 
     local function drag(c, pos) -- 0x68: to the square's middle at pos (+8 x, +0x10 z), in 5-unit cells
-        if pos == 0 or not held(c) then
+        if pos == 0 or not held(c) or not bodyOf(c) then
             return
         end
         local i = info[c]
@@ -716,6 +747,13 @@ return function(ed)
 
     local function drop(c, pos) -- 0x78: kept where it is
         if not held(c) then
+            return
+        end
+        if not bodyOf(c) then -- its body is gone: nothing to put down
+            if c == heldComp then
+                heldComp, heldV = nil, ZERO
+            end
+            mem.write("s32", c + 0x14, 0)
             return
         end
         drag(c, pos)
@@ -742,6 +780,13 @@ return function(ed)
 
     local function cancel(c) -- 0x60: put back
         if not held(c) then
+            return
+        end
+        if not bodyOf(c) then
+            if c == heldComp then
+                heldComp, heldV = nil, ZERO
+            end
+            mem.write("s32", c + 0x14, 0)
             return
         end
         heldUndo(c)
