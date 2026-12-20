@@ -849,6 +849,11 @@ return function(ed)
         local spawning = ed.spawning and ed.spawning()
         local body = if spawning then ed.spawnHouse()
             else ed.buildingAt(mem.read("s32", q + 8) * 5 + 2.5, mem.read("s32", q + 0xc) * 5 + 2.5)
+        -- just dropped and still being rebuilt (about a second and a half): no building there yet. A grab refused
+        -- once the game had it left the game holding nothing, and the cursor went out to sea as it was moved.
+        if body ~= 0 and not spawning and ed.respawnPending(body) then
+            return 0
+        end
         local c = if body ~= 0 then attach(body) else nil
         if not c then
             return 0
