@@ -294,9 +294,24 @@ return function(ed)
         info[p[1]] = { parts = {}, startX = 0, startZ = 0, dx = 0, dz = 0 }
     end
 
+    -- The villager stand-in (villagers.luau answers for it): one component and owner of our own, never written into
+    -- the villager's actor (its +0xc98 is not an edit component there), so the editor finds it by this alone
+    local standIn = game.keep("villagerStandIn", {})
+    standIn[1] = standIn[1] or mem.alloc(0x80)
+    standIn[2] = standIn[2] or mem.alloc(0x600)
+    standIn[3] = standIn[3] or mem.alloc(COMP_SLOTS * 8)
+    local vc, vOwner, vVtable = standIn[1], standIn[2], standIn[3]
+
+    local function villagerOf(c) -- the villager a stand-in is for, or 0
+        return if c == vc then mem.read("u64", vc + 0x60) else 0
+    end
+
     local function compOf(actor) -- our component of an actor, or nil
         if actor == 0 then
             return nil
+        end
+        if actor == mem.read("u64", vc + 0x60) and ed.villagerAlive and ed.villagerAlive(actor) then
+            return vc
         end
         local c = mem.read("u64", actor + EDIT_COMP)
         return if info[c] and mem.read("u64", c + 0x60) == actor then c else nil
@@ -404,7 +419,6 @@ return function(ed)
     -- Held like furniture: it bobs and glides to each new cell (an offset on top of its real place, undone first)
     local ZERO = vector.create(0, 0, 0)
     local heldComp, heldV, glideX, glideZ, heldT = nil, ZERO, 0, 0, 0
-    local dragOffX, dragOffZ = 0, -5
 
     local function heldUndo(c)
         if c == heldComp then
@@ -667,6 +681,11 @@ return function(ed)
 
     -- ---- the component's slots -----------------------------------------------------------------------------------
 
+    -- The cursor's place while it points at a building, bridge or incline not held (the cursor lookup sets it): the
+    -- game draws its hand at 0x20's place, and at the square's middle the hand jumped off the cursor (4 tiles to a
+    -- bridge's middle, and up to its deck). Held, the hand follows the middle with what it carries.
+    local pointedAt = {} -- component -> { x, z, os.clock() }
+
     local function posOf(c) -- 0x20: the square's middle (under a held one, as the game reports its house)
         local body = bodyOf(c)
         if not body then -- gone: where it was last
@@ -678,6 +697,11 @@ return function(ed)
             return c + 0x68
         end
         local p = readVec(body + POS)
+        local at = pointedAt[c]
+        if at and not held(c) and os.clock() - at[3] < 1 then -- pointed at: the hand stays on the cursor
+            writeVec(c + 0x68, vector.create(at[1], p.y, at[2]))
+            return c + 0x68
+        end
         local hv = if c == heldComp then heldV else ZERO
         local ox, oz = squareOffset(body)
         writeVec(c + 0x68, vector.create(p.x - hv.x + ox, p.y - hv.y - (if held(c) then LIFT else 0), p.z - hv.z + oz))
@@ -711,7 +735,7 @@ return function(ed)
             end)
         end
         i.startX, i.startZ, i.dx, i.dz = b.x, b.z, 0, 0
-        dragOffX, dragOffZ = squareOffset(body)
+        i.fromX, i.fromZ = nil, nil -- the first drag's place: moves are counted from it
         mem.write("s32", c + 0x14, 1)
         shift(i, 0, 0, LIFT)
         heldComp, heldV, glideX, glideZ, heldT = c, ZERO, 0, 0, 0
@@ -729,8 +753,14 @@ return function(ed)
             return
         end
         local i = info[c]
-        local tx = roundStep(mem.read("f32", pos + 8) - dragOffX - i.startX, 5)
-        local tz = roundStep(mem.read("f32", pos + 0x10) - dragOffZ - i.startZ, 5)
+        -- Moves counted from the first drag's place: the hand is on the cursor where it picked the building up
+        -- (pointedAt), not on its middle, and whatever the game keeps between the two is left out.
+        local px, pz = mem.read("f32", pos + 8), mem.read("f32", pos + 0x10)
+        if not i.fromX then
+            i.fromX, i.fromZ = px, pz
+        end
+        local tx = roundStep(px - i.fromX, 5)
+        local tz = roundStep(pz - i.fromZ, 5)
         if tx == i.dx and tz == i.dz then
             return
         end
@@ -830,6 +860,136 @@ return function(ed)
         end
     end)
 
+    -- ---- the villager stand-in's slots ----------------------------------------------------------------------------
+    -- The editor points at, grabs, carries and puts down a villager as it does a building: its own hand, its sounds
+    -- (the grab and drop slots play the editor's, as for a building) and its button guide. villagers.luau moves the
+    -- villager: ed.villagerPos(actor), ed.villagerGrab(actor), ed.villagerMove(actor, dx, dz), ed.villagerDrop(actor),
+    -- ed.villagerCancel(actor).
+
+    local vPointed = nil -- { x, z, os.clock() }: the cursor while it points at the villager
+    local vFrom = nil -- the first drag's place, held
+
+    local function vHeld()
+        return mem.read("s32", vc + 0x14) ~= 0
+    end
+
+    local function vPos(c) -- 0x20
+        local a = villagerOf(c)
+        local p = if a ~= 0 and ed.villagerAlive(a) then ed.villagerPos(a) else nil
+        if not p then
+            return c + 0x68
+        end
+        if not vHeld() and vPointed and os.clock() - vPointed[3] < 1 then
+            writeVec(c + 0x68, vector.create(vPointed[1], p.y, vPointed[2]))
+        else
+            writeVec(c + 0x68, vector.create(p.x, ed.groundAt(p.x, p.z), p.z))
+        end
+        return c + 0x68
+    end
+
+    local function vGrab(c) -- 0x58
+        local a = villagerOf(c)
+        if mem.read("s32", c + 0x10) == 1 or a == 0 or not ed.villagerAlive(a) or not ed.villagerGrab(a) then
+            return false
+        end
+        vFrom = nil
+        mem.write("s32", c + 0x14, 1)
+        ed.fx(nil, "家具をつかむ", ed.villagerPos(a))
+        return true
+    end
+
+    local function vDrag(c, pos) -- 0x68: moved by as much as the cursor, from the first drag's place
+        local a = villagerOf(c)
+        if pos == 0 or not vHeld() or a == 0 or not ed.villagerAlive(a) then
+            return
+        end
+        local px, pz = mem.read("f32", pos + 8), mem.read("f32", pos + 0x10)
+        if not vFrom then
+            vFrom = { px, pz }
+        end
+        ed.villagerMove(a, px - vFrom[1], pz - vFrom[2])
+    end
+
+    local function vDrop(c, pos) -- 0x78
+        if not vHeld() then
+            return
+        end
+        vDrag(c, pos)
+        mem.write("s32", c + 0x14, 0)
+        local a = villagerOf(c)
+        if a ~= 0 and ed.villagerAlive(a) then
+            ed.villagerDrop(a)
+            ed.fx(nil, "家具をはなす", ed.villagerPos(a))
+        end
+    end
+
+    local function vCancel(c) -- 0x60: back where it was picked up
+        if not vHeld() then
+            return
+        end
+        mem.write("s32", c + 0x14, 0)
+        local a = villagerOf(c)
+        if a ~= 0 and ed.villagerAlive(a) then
+            ed.villagerCancel(a)
+        end
+    end
+
+    function ed.villagerCarried() -- the villager the editor holds, or 0
+        return if vHeld() then villagerOf(vc) else 0
+    end
+
+    function ed.villagerLetGo() -- the editor closed while one was held (villagers.luau puts it down)
+        mem.write("s32", vc + 0x14, 0)
+    end
+
+    local vSlots = {
+        [0x10] = noop,
+        [0x18] = noop,
+        [0x20] = game.callback("p(p)", vPos),
+        [0x58] = game.callback("b(p)", vGrab),
+        [0x60] = game.callback("v(p)", vCancel),
+        [0x68] = game.callback("v(pp)", vDrag),
+        [0x70] = game.callback("u(plp)", function() return if vHeld() then 1 else 0 end),
+        [0x78] = game.callback("v(pp)", vDrop),
+        [0xb0] = game.callback("u(p)", function() return 0 end), -- no "Y Remove"
+    }
+    for k = 0, COMP_SLOTS - 1 do
+        mem.write("u64", vVtable + k * 8, vSlots[k * 8] or mem.read("u64", game.base + COMP_VTABLE + k * 8))
+    end
+    game.onUnload(function()
+        mem.write("u64", vc + 0x60, 0)
+        mem.write("s32", vc + 0x14, 0)
+    end)
+
+    -- the stand-in made the villager's: a 1-tile square on the villager's tile; its middle, or nil
+    local function standInFor(a)
+        if mem.read("u64", vc + 0x60) ~= a or mem.read("u64", vc) ~= vVtable then
+            if vHeld() then -- (one is carried: not another)
+                return nil
+            end
+            for k = 0, 0x78, 8 do
+                mem.write("u64", vc + k, 0)
+            end
+            for k = 0, 0x5f8, 8 do
+                mem.write("u64", vOwner + k, 0)
+            end
+            mem.write("u64", vc, vVtable)
+            mem.write("u64", vc + 8, vOwner)
+            mem.write("u64", vc + 0x60, a)
+        end
+        mem.write("u64", vOwner + TRANSFORM, ptr(a + TRANSFORM)) -- (an actor's +0x68, as for a building)
+        mem.write("s32", vOwner + 0x5a8, 0)
+        mem.write("s32", vOwner + 0x5ac, 1)
+        mem.write("s32", vOwner + 0x5b8, 0)
+        mem.write("s32", vOwner + 0x5bc, 0)
+        local p = ed.villagerPos(a)
+        return math.floor(p.x / 5) * 5 + 2.5, p.y, math.floor(p.z / 5) * 5 + 2.5
+    end
+
+    function ed.pointingAtVillager() -- the cursor lookup found a villager just now
+        return vPointed ~= nil and os.clock() - vPointed[3] < 0.15
+    end
+
     -- ---- the editor's lookups ------------------------------------------------------------------------------------
 
     local at = mem.alloc(0x20) -- { vtable, Vec3f, u32 angle, u32 0 }: a position argument
@@ -847,16 +1007,44 @@ return function(ed)
         end
         -- just after D-pad left (a build menu): the borrowed house, wherever the cursor is
         local spawning = ed.spawning and ed.spawning()
-        local body = if spawning then ed.spawnHouse()
+        local body = if spawning then ed.spawnHouse() elseif vHeld() then 0 -- (a villager carried: it alone)
             else ed.buildingAt(mem.read("s32", q + 8) * 5 + 2.5, mem.read("s32", q + 0xc) * 5 + 2.5)
         -- just dropped and still being rebuilt (about a second and a half): no building there yet. A grab refused
         -- once the game had it left the game holding nothing, and the cursor went out to sea as it was moved.
         if body ~= 0 and not spawning and ed.respawnPending(body) then
             return 0
         end
+        if body == 0 and not spawning and not heldComp and ed.villagerAt then -- no building: a villager there
+            local cellX, cellZ = mem.read("s32", q + 8) * 5 + 2.5, mem.read("s32", q + 0xc) * 5 + 2.5
+            local v = if vHeld() then villagerOf(vc) else ed.villagerAt(cellX, cellZ)
+            local vx, vy, vz
+            if v ~= 0 and ed.villagerAlive(v) then
+                vx, vy, vz = standInFor(v)
+            end
+            if not vx then
+                return 0
+            end
+            if not vHeld() then
+                vPointed = { cellX, cellZ, os.clock() }
+            end
+            mem.write("u64", at, ptr(game.base + POS_VT_GOT) + 0x10)
+            writeVec(at + 8, vector.create(vx, vy, vz))
+            mem.write("u32", at + 0x14, 0)
+            mem.write("u32", at + 0x18, 0)
+            if out ~= 0 then
+                game.call(game.base + RECT_FULL, "v(ppp)", vc, out, at)
+            end
+            if minOut ~= 0 then
+                game.call(game.base + RECT_MIN, "v(ppp)", vc, minOut, at)
+            end
+            return ed.handle(v)
+        end
         local c = if body ~= 0 then attach(body) else nil
         if not c then
             return 0
+        end
+        if not spawning and not ed.borrowed(body) then
+            pointedAt[c] = { mem.read("s32", q + 8) * 5 + 2.5, mem.read("s32", q + 0xc) * 5 + 2.5, os.clock() }
         end
         local p = readVec(posOf(c))
         local y, cx, cz = p.y, p.x, p.z
@@ -907,9 +1095,10 @@ return function(ed)
                 mem.write("u32", item + 4, 0)
                 game.call(game.base + ITEM_NONE, "v(p)", item)
                 mem.write("f32", q + 0x28, (x0 * 5 + x1 * 5 + 5) * 0.5)
-                mem.write("f32", q + 0x2c, mem.read("f32", body + POS + 4))
+                local isV = compOf(body) == vc
+                mem.write("f32", q + 0x2c, if isV then ed.villagerPos(body).y else mem.read("f32", body + POS + 4))
                 mem.write("f32", q + 0x30, (z0 * 5 + z1 * 5 + 5) * 0.5)
-                mem.write("u32", q + 0x34, mem.read("u32", ptr(body + TRANSFORM) + 0x2b4))
+                mem.write("u32", q + 0x34, if isV then 0 else mem.read("u32", ptr(body + TRANSFORM) + 0x2b4))
                 mem.write("u32", q + 0x38, 0)
                 mem.write("u32", q + 0x60, mem.read("u32", item))
                 mem.write("u32", q + 0x64, mem.read("u32", item + 4))
