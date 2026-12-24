@@ -1073,6 +1073,42 @@ return function(ed)
         return ed.handle(body)
     end)
 
+    -- The hand's place, worked out at the end of the editor's frame (layout +0xf10: the cursor's x and z): over an object
+    -- (layout +0xb40, its edit component by the handle at +0x90 of that) it is as high as the
+    -- highest ground under the object's square, laid around 0x20's place. That is the cursor for a building pointed at
+    -- (pointedAt), so near its edge the square reached past it, and the hand jumped up and down as the cursor moved.
+    -- Over a building it stays at the building's own height. (A bridge or incline: as the game has it, for its deck.)
+    local EDITOR_DRAW, HAND_Y, UNDER = 0x13c6300, 0xf14, 0xb40
+    local deck = { body = 0, y = 0, at = -10 } -- the bridge last pointed at, the hand's height on it, when
+    -- The height of the bridge's deck at (x, z), for the camera (editor.luau): the hand's own while a bridge is pointed
+    -- at, and the last of it while the cursor is still over that one (a menu open, something carried); else nil
+    function ed.deckHeight(x, z)
+        if os.clock() - deck.at < 0.1 then
+            return deck.y
+        end
+        if deck.body == 0 or table.find(ed.bodies(), deck.body) == nil or ed.structureOf(deck.body) ~= BRIDGE
+            or ed.grabbed(deck.body) then
+            return nil
+        end
+        local p = readVec(deck.body + POS)
+        local hx, hz, ox, oz = squareDims(deck.body, 1)
+        return if math.abs(x - (p.x + ox)) < hx and math.abs(z - (p.z + oz)) < hz then deck.y else nil
+    end
+    game.hook(game.base + EDITOR_DRAW, "v(p)", function(original, l)
+        original(l)
+        if l == 0 or l ~= ed.layout() or not ed.map() or ed.editState() > 1 -- (pointing, or A just pressed)
+            or mem.read("u32", l + UNDER + 0x18) == 0 or mem.read("u32", l + UNDER + 0x98) == 0 then
+            return
+        end
+        local c = game.call(game.base + EDIT_OBJECT, "p(p)", l + UNDER + 0x90)
+        local body = if info[c] and not held(c) then bodyOf(c) else nil
+        if body and ed.structureOf(body) == 0 and not ed.borrowed(body) then
+            mem.write("f32", l + HAND_Y, readVec(body + POS).y)
+        elseif body and ed.structureOf(body) == BRIDGE then
+            deck.body, deck.y, deck.at = body, mem.read("f32", l + HAND_Y), os.clock()
+        end
+    end)
+
     -- the building the editor's hover is on (its building check ran just now, so no item is), or 0
     function ed.hoveredBody()
         local c = ed.cursor()

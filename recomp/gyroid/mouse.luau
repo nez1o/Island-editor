@@ -1,7 +1,9 @@
 -- The mouse in the island editor (an option, "editorMouse"; only where the runtime can give a mod the mouse: Horizons'
--- game.captureMouse()). The left button is A: a click picks up and puts down, or hold and drag. The right button takes
--- away while terraforming (Y), else it opens the camera and cursor panel. The left stick takes the cursor back until the
--- mouse moves again.
+-- game.captureMouse()). The left button is A: a click picks up and puts down, or hold and drag. Held on empty ground it is
+-- R, the game's own way to select several items: a box from where it went down, all in it picked up as it is let go, put
+-- down with a click (not buildings, bridges or villagers: the game looks for those there, 0x13cb84c, only in Happy Home
+-- Paradise). The right button takes away while terraforming (Y), else opens the camera and cursor panel. The left stick
+-- takes the cursor back until the mouse moves again.
 -- The game's hand is the pointer: the PC's is hidden and held, and only how far the mouse moves is used. So nothing is
 -- lost to putting a pointer back, and coming back to the window moves nothing. The cursor is moved so that the hand
 -- goes that far on the screen, by the camera's own projection (3D layer's camera, the world's bend: Horizons'
@@ -14,7 +16,7 @@ return function(state, ed)
     local LAYER_RENDERER, PROJECTION_VT = 0x59e9268, 0x4a65608 -- agl::lyr::Renderer::sInstance; PerspectiveProjection
     local WORLD_CURVE_OWNER = 0x5131900 -- [[+]+0x78]: the world's bend (+0x38 offset, +0x3c blend, +0x40 angle)
     local CURSOR = 0xa3c
-    local A, Y = 0x1, 0x8
+    local A, Y, R = 0x1, 0x8, 0x80
     local R3 = 0x20 -- the right stick pressed in: opens and closes the camera and cursor panel (camera.luau)
     local STICK_TAKES = 0.2 -- the left stick pushed past this takes the cursor back
     -- Dragging: the editor's input fill (0x13f6c90, from its update; Horizons' acnh/edit_mouse.cpp) sets its actions'
@@ -26,6 +28,11 @@ return function(state, ed)
     -- The hand stays where the button went down until the game has what is under it (its state: 0 the plain cursor,
     -- 1 A pressed on something, 4 held): a quick drag had left the thing before the game took it. Seconds, at most.
     local PRESSED, WAIT_CURSOR, WAIT_PRESSED = 1, 0.08, 0.5
+    -- The left button on empty ground (nothing under the cursor: UNDER 0, which the editor's own A goes by too): R once it
+    -- is held this long (seconds) or the mouse goes DRAG_FROM, but not before SETTLE, for the editor to look at what is
+    -- under the hand where it stopped. A click there does nothing.
+    -- With several picked up (state 5) the game puts the cursor in their middle (0x13cb640): the mouse goes on from there.
+    local HOLD, SETTLE, SEVERAL, UNDER = 0.2, 0.05, 5, 0xb58
     -- this port's own choices: the hand's easing (seconds), and the most it goes in a frame (a square is 10)
     local EASE, MOST = 0.03, 60
     local GONE = 0.15 -- seconds without the editor's cursor move: a menu is open, or the game is busy
@@ -151,23 +158,31 @@ return function(state, ed)
     local dragging = false -- the button held and the mouse moved: the stick counts as pushed
     local heldFor = 0 -- how far the mouse went since the button went down
     local waiting = false -- the hand stays, for the game to take what is under it
+    local boxWaits = false -- the hand stays, for the game to start selecting there
     local landing = false -- the button was let go: the hand goes all the way at once, for the drop to be where it is
     local rightAs = 0 -- the button the right one is, from its press until it is let go
+    local leftAs, boxAt = 0, -10 -- and the left one (0: on empty ground, not told yet); when it became R
+    local lastState = 0
 
     -- (the button held through one of the game's own moments, as it picks up: still the mouse's)
     local function driving()
-        return enabled() and ed.layout() ~= 0 and not ed.menuOpen and not ed.cameraOpen
+        return enabled() and ed.layout() ~= 0 and ed.map() and not ed.menuOpen and not ed.cameraOpen
             and (os.clock() - movedAt < GONE or ed.cursorMode() or leftDown and os.clock() - movedAt < 1)
     end
 
     local function letGo()
         on, at, restX, restY = false, nil, 0, 0
         leftDown, dragging, waiting, landing = false, false, false, false
+        leftAs, boxWaits = 0, false
+    end
+
+    local function nothingUnder()
+        return mem.read("u32", ed.layout() + UNDER) == 0
     end
 
     game.onFrame(function()
         local now = os.clock()
-        local editing = game.captureMouse ~= nil and ed.layout() ~= 0
+        local editing = game.captureMouse ~= nil and ed.layout() ~= 0 and ed.map() -- (not Happy Home Paradise's)
         local mine = editing and driving()
         local dx, dy, left, right = nil, nil, false, false
         if mine then
@@ -205,22 +220,37 @@ return function(state, ed)
         if leftDown and not wasDown then
             downAt, heldFor = now, 0
             waiting = not ed.tfMode and ed.idle()
+            leftAs = if waiting and nothingUnder() then 0 else A
         elseif leftDown then
             heldFor += moved
+            if leftAs == 0 then
+                if not ed.idle() or not nothingUnder() then -- (there was something, now the editor has looked)
+                    leftAs, downAt, waiting = A, now, ed.idle()
+                elseif now - downAt >= HOLD or heldFor >= DRAG_FROM and now - downAt >= SETTLE then
+                    leftAs, boxAt = R, now
+                end
+            end
+        else
+            leftAs = 0
         end
-        dragging = on and leftDown and not ed.tfMode and (dragging or heldFor >= DRAG_FROM)
+        dragging = on and leftDown and leftAs == A and not ed.tfMode and (dragging or heldFor >= DRAG_FROM)
         if waiting then
             local s = ed.editState()
             local limit = if s == PRESSED then WAIT_PRESSED else WAIT_CURSOR
-            waiting = leftDown and (s == 0 or s == PRESSED) and not ed.villagerHeld and now - downAt < limit
+            waiting = leftDown and leftAs == A and (s == 0 or s == PRESSED) and not ed.villagerHeld and now - downAt < limit
         end
-        ed.mouseButtons(bit32.bor(rightAs, if leftDown then A else 0))
+        -- (the box starts where the button went down: the hand stays until the game has started it)
+        boxWaits = leftDown and ed.editState() == 0 and (leftAs == 0 or leftAs == R and now - boxAt < WAIT_CURSOR)
+        ed.mouseButtons(bit32.bor(rightAs, leftAs))
     end)
 
     -- after the editor's input fill: while dragging, the stick counts as pushed
     game.hook(game.base + INPUT_FILL, "l(llllllll)", function(original, ...)
         local r = original(...)
         local l = ed.layout()
+        if ed.takeSeason then -- (homemenu.luau)
+            ed.takeSeason(l)
+        end
         if dragging and l ~= 0 then
             mem.write("u32", l + ACTIONS, bit32.bor(mem.read("u32", l + ACTIONS), PUSHED))
             mem.write("u32", l + ACTIONS2, bit32.bor(mem.read("u32", l + ACTIONS2), PUSHED))
@@ -241,10 +271,13 @@ return function(state, ed)
         if not on then
             return false
         end
-        if not at or dt > GONE then -- (the game may have put it elsewhere meanwhile)
+        local s = ed.editState()
+        local severalNow = s == SEVERAL and lastState ~= SEVERAL
+        lastState = s
+        if not at or dt > GONE or severalNow then -- (the game may have put it elsewhere meanwhile)
             at = { mem.read("f32", layout + PREVIOUS), mem.read("f32", layout + PREVIOUS + 8) }
         end
-        if not waiting and (restX ~= 0 or restY ~= 0) then
+        if not waiting and not boxWaits and (restX ~= 0 or restY ~= 0) then
             local k = 1 - math.exp(-math.min(dt, 0.05) / EASE)
             if landing or math.abs(restX) + math.abs(restY) < 0.05 then
                 k = 1
@@ -272,7 +305,7 @@ return function(state, ed)
     -- for the menu
     return {
         label = "Mouse in the island editor",
-        help = "Click to pick up and put down, or hold and drag. Right click: the editor's options, or remove while terraforming.",
+        help = "Click to pick up and put down, or hold and drag. Drag from empty ground to select several. Right click for options.",
         get = function() return state.on("editorMouse") end,
         set = function(value) state.set("editorMouse", value) end,
     }

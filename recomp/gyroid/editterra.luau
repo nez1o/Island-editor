@@ -50,6 +50,9 @@ return function(ed)
         end
         return mem.read("u8", tiles + (gx * H + gz) * TILE + ELEV)
     end
+    function ed.landHeight(x, z) -- the land's height without what is on it: water, a bridge, an incline (0 off the island)
+        return math.max(elevation(x, z), 0) * LEVEL
+    end
 
     local function landBlock() -- player 0's land-making block
         local g = ptr(game.base + BLOCK_GOT)

@@ -150,7 +150,7 @@ return function(state)
     local EDIT_STATE, CURSOR_STATE = 0x3c0, 0
     local OWN_SEQUENCES = { cCommonWipe = true, cWherearenExteriorEdit = true, InteriorGuideSeq = true,
         ModScreenSeq = true } -- (ModScreenSeq: our build menu and toasts, by the modkit)
-    local menusOver = {} -- sequence address -> true
+    local menusOver = {} -- sequence address -> its name
     ui.onSequence(function(sequence, name)
         if not sequence then
             return
@@ -159,7 +159,7 @@ return function(state)
             editing, editorSequence = true, sequence._address
             table.clear(menusOver)
         elseif editorUp() and not OWN_SEQUENCES[name] then
-            menusOver[sequence._address] = true
+            menusOver[sequence._address] = name
         end
     end)
     acnh.types.SequenceBase.baseOnDeactivated:after(function(sequence)
@@ -242,6 +242,25 @@ return function(state)
     end
     function ed.idle()
         return ed.cursorMode() and not ed.busy() and ed.editState() == CURSOR_STATE and next(menusOver) == nil
+    end
+
+    function ed.forgetMenus()
+        table.clear(menusOver)
+    end
+    function ed.whyBusy() -- what keeps ed.idle() from being true, for the log
+        local why = { `state {ed.editState()}` }
+        if not ed.cursorMode() then
+            table.insert(why, "no hover")
+        end
+        for name, is in { menu = ed.menuOpen, terraforming = ed.tfMode, panel = ed.cameraOpen } do
+            if is then
+                table.insert(why, name)
+            end
+        end
+        for _, name in menusOver do
+            table.insert(why, `{name} over it`)
+        end
+        return table.concat(why, ", ")
     end
 
     -- ---- actors and the island's building records ----------------------------------------------------------------
@@ -838,6 +857,18 @@ return function(state)
         return 1
     end)
 
+    -- The cursor's own height is always 0, so the camera stayed down as the cursor went up a cliff. It looks at the
+    -- height of the land there instead, eased, as it goes up and down with the player.
+    local RISE = 5 -- the ease, per second
+    local eyeHeight, eyeAt = nil, 0
+    local function raised(p) -- where to look, for the cursor at p
+        local want, now = ed.landHeight(p.x, p.z), os.clock()
+        want = math.max(want, ed.deckHeight(p.x, p.z) or want) -- (on a bridge: its deck, not the river under it)
+        eyeHeight = if eyeHeight then want + (eyeHeight - want) * math.exp(-RISE * math.clamp(now - eyeAt, 0, 0.25)) else want
+        eyeAt = now
+        return vector.create(p.x, eyeHeight, p.z)
+    end
+
     -- the camera looks at the cursor (at the player until the cursor is there)
     game.hook(game.base + 0x7f9070, "V()", function(original)
         if not editorMap() then
@@ -845,7 +876,7 @@ return function(state)
         end
         local held = ed.spawnCamera and ed.spawnCamera() -- a build menu opens or is open: the camera stays
         if held then
-            return held
+            return raised(held)
         end
         if live(layout) then
             setCursorSpeed(layout, true)
@@ -861,16 +892,18 @@ return function(state)
             warpArmed = true
         end
         if (opening or cursorToPlayer or not live(layout)) and player ~= 0 then
-            return readVec(player + PLAYER_POS)
+            local p = readVec(player + PLAYER_POS)
+            eyeHeight, eyeAt = p.y, os.clock() -- (goes on from there)
+            return p
         end
         if not live(layout) then
             return original()
         end
         local c = readVec(layout + CURSOR)
         if closing then
-            return vector.create(warpX, c.y, warpZ)
+            return raised(vector.create(warpX, 0, warpZ))
         end
-        return c
+        return raised(c)
     end)
 
     -- closing: no warp wipe, the player is put at the cursor at once

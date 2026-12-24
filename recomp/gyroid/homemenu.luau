@@ -13,6 +13,7 @@
 --   0x340d5b0 (menu, event)   a cell's picture (op 0): ours from the romfs
 --   0x340b370 (menu, event)   a cell's name bubble: our tabs as the roof tab with made-up ids (61000 + ...)
 --   0x340c1d0 (menu, event)   A on a cell
+--   0x13f6c90 (actions)       the editor's input fill (hooked in mouse.luau): its D-pad left, the Season menu, is taken out
 -- The camera stays where it was for a spawn menu (no close-up of the borrowed house).
 local ui = require("@acnh/ui")
 local pill = require("./pill")
@@ -498,6 +499,39 @@ return function(ed)
 
     -- ---- the buttons -----------------------------------------------------------------------------------------------
 
+    function ed.openSpawn()
+        spawn.at, spawn.armed, spawn.mode, spawn.cam = os.clock(), true, false, ed.cursor()
+        ed.feed(X_KEY, 0.06, 0.11) -- the editor opens its menu on the (borrowed) house under the cursor
+    end
+
+    -- The editor's own D-pad left is Happy Home Paradise's Season menu: its action 0x26, a bit of the actions held
+    -- (layout +0x5dc) and just pressed (+0x5e4). The press is hidden from the game below, but the game reads the
+    -- controller on another thread and could have it first. So the action never reaches the editor (stopping its mode
+    -- alone left the menu coming up); a press that came to it only opens the build menu from here.
+    local HELD, PRESSED, SEASON = 0x5dc + 4, 0x5e4 + 4, bit32.lshift(1, 0x26 - 32)
+    local MODE, FLOOR, CEILING = 0x378, 3, 5 -- the editor's mode: 3-5 its cursor, others its menus
+    function ed.takeSeason(l) -- just after the editor's input fill
+        if l == 0 or not ed.map() then
+            return
+        end
+        local pressed, held = mem.read("u32", l + PRESSED), mem.read("u32", l + HELD)
+        if not bit32.btest(bit32.bor(pressed, held), SEASON) then
+            return
+        end
+        mem.write("u32", l + PRESSED, bit32.band(pressed, bit32.bnot(SEASON)))
+        mem.write("u32", l + HELD, bit32.band(held, bit32.bnot(SEASON)))
+        local mode = mem.read("s32", l + MODE)
+        if not bit32.btest(pressed, SEASON) or spawnWithin(0, 0.4) or ed.spawnBusy() then
+            return
+        end
+        local opens = mode >= FLOOR and mode <= CEILING and ed.editState() == 0 and not ed.busy()
+        print(`island editor: D-pad left came through the game (mode {mode}, {ed.whyBusy()}){if opens then "" else ": left"}`)
+        if opens then
+            ed.forgetMenus() -- (none is over the editor in this mode)
+            ed.openSpawn()
+        end
+    end
+
     ed.onPad(function(pressed, held)
         local cursor = ed.cursorMode()
         if cursor and spawn.mode and spawnWithin(0.3, math.huge) then
@@ -508,8 +542,7 @@ return function(ed)
             return 0
         end
         if bit32.btest(pressed, LEFT) and not spawnWithin(0, 0.4) then
-            spawn.at, spawn.armed, spawn.mode, spawn.cam = os.clock(), true, false, ed.cursor()
-            ed.feed(X_KEY, 0.06, 0.11) -- the editor opens its menu on the (borrowed) house under the cursor
+            ed.openSpawn()
             ed.swallow(LEFT) -- until let go: held on, the game would take it (its Season menu)
             return LEFT
         end
