@@ -19,7 +19,7 @@ local DEFAULTS = { -- the original's (g_Features), but unlocking (it is for good
     level4 = true, slumberTerraform = false, nearTrees = false, slumberWeather = true, phoneApp = true,
     fastTerraform = true, terraformSpeed = 60, slumberHud = true, islandEditor = true, unlockAll = false,
     cliffStack = true, terraformAnywhere = true, editorTerraform = true, fencesAnywhere = true,
-    decorate = true, cheapBridges = true, keepItems = true, editorCamera = 1, editorZoom = 100, editorAngle = 0, editorCursorSpeed = 100, -- this port's own
+    decorate = true, cheapBridges = true, keepItems = true, editorCamera = 1, editorZoom = 100, editorAngle = 0, editorCursorSpeed = 100, editorMouse = false, -- this port's own
 }
 
 local function value(name)
@@ -286,12 +286,19 @@ local rows = {
     },
     require("./cliffs")(state)[1],
     switch("terraformAnywhere", "Terraform anywhere", "Cliffs and water almost anywhere: the terraforming rules skipped, but building ground and waterfalls still count. Back up your save."),
+    editorRows[2] or false, -- the mouse in the island editor (only where the runtime gives mods the mouse)
     switch("editorTerraform", "Editor terraforming", "In the island editor, D-pad down: terraform mode (+ picks cliffs / waterscaping / waterfall, A builds, Y takes away, hold to drag; cliffs go up and down a level a press)."),
     switch("fencesAnywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)."),
     switch("decorate", "Decorate any house", if PRIVATE then "Everyone can decorate any house, also with others on the island."
         else "Decorate any resident's house on your island, not only your own."),
     switch("cheapBridges", "1-bell bridges & inclines", "Bridge and incline kits cost 1 bell at Resident Services."),
 }
+
+for i = #rows, 1, -1 do
+    if rows[i] == false then
+        table.remove(rows, i)
+    end
+end
 
 local menu = makeMenu(rows)
 

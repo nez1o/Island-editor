@@ -450,6 +450,12 @@ return function(state)
         swallowed = bit32.bor(swallowed, mask)
     end
 
+    -- buttons the mouse holds (mouse.luau): read as held by the game and by Gyroid's own handlers alike
+    local mouseMask = 0
+    function ed.mouseButtons(mask)
+        mouseMask = mask
+    end
+
     -- buttons the game reads as held from `from` to `to` seconds on (as if pressed then), and not before 2 reads nor
     -- for fewer than 2 (should frames be slow)
     local feeds = {}
@@ -467,6 +473,9 @@ return function(state)
         local now = 0
         for k = 0, BLOCKS - 1 do
             now = bit32.bor(now, mem.read("u32", first + k * BLOCK + 8))
+        end
+        if editorUp() and editorMap() and not closing then
+            now = bit32.bor(now, mouseMask)
         end
         local pressed = bit32.band(now, bit32.bnot(padHeld))
         padHeld = now
@@ -520,6 +529,7 @@ return function(state)
                 table.remove(feeds, i)
             end
         end
+        add = bit32.bor(add, bit32.band(mouseMask, bit32.bnot(hide)))
         if hide == 0 and add == 0 then
             return
         end
@@ -980,6 +990,7 @@ return function(state)
     require("./editterra")(ed)
     require("./camera")(state, ed)
     require("./villagers")(ed)
+    local mouseOption = require("./mouse")(state, ed)
 
     local function open() -- what the app does (also for tests)
         pending = true
@@ -992,5 +1003,6 @@ return function(state)
             get = function() return state.on("islandEditor") end,
             set = function(value) state.set("islandEditor", value) end,
         },
+        if game.mouse then mouseOption else nil,
     }, open, ed
 end

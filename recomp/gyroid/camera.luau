@@ -9,6 +9,7 @@
 --   Cursor speed  50 to 300%: how fast the editor's cursor goes. The cursor's move (in 0x13ce120) keeps where it was
 --            at +0xa30 and adds the frame's move to +0xa3c, then calls 0x13ce4e0 (its bounds and the rest): just
 --            before that, the move is scaled (not the snap to the middle of a square when the stick is let go).
+--   Mouse movement  On / Off: the mouse moves the cursor (mouse.luau; the same switch as in Gyroid's menu).
 --   Reset    the game's view: 100%, its angle, facing north.
 -- How: the editor camera's delegate (0x7cfa20, hooked in homemenu.luau) fills the camera's settings each frame: the
 -- pitch at +0 (a u32 of a whole turn), the yaw at +4, the distance at +0x20 (5 at the game's zoom). Before it runs, the
@@ -42,7 +43,7 @@ local TITLE, HINT = "Camera & cursor", "Press the right stick for camera and cur
 local S = 1.5
 local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 40 * S, 48 * S, 6 * S, 30 * S, 34 * S
 local RADIUS, BORDER = 18 * S, 2 * S
-local ROWS = 5
+local ROWS = if game.mouse then 6 else 5 -- (the mouse's only where the runtime gives mods the mouse)
 local PH = HEAD + PAD + ROWS * ROW + PAD + HELP + FOOT
 local CX, CY = -960 + 40 * S + PW / 2, 540 - 360 - PH / 2
 local C = {
@@ -184,6 +185,11 @@ return function(state, ed)
 
     -- the cursor's speed: its move this frame, scaled before the game keeps it in bounds
     game.hook(game.base + AFTER_MOVE, "v(p)", function(original, layout)
+        if ed.mouseCursor and ed.mouseCursor(layout) then -- the mouse has the cursor (mouse.luau)
+            original(layout)
+            ed.mouseBounded(layout)
+            return
+        end
         local k = cursorSpeed() / 100
         if k ~= 1 and layout ~= 0 and layout == ed.layout() and ed.moveStick() / 32767 > MOVING then
             local px, pz = mem.read("f32", layout + PREVIOUS), mem.read("f32", layout + PREVIOUS + 8)
@@ -232,6 +238,17 @@ return function(state, ed)
             end,
         },
     }
+
+    if game.mouse then -- before "Reset camera"
+        local function toggle()
+            state.set("editorMouse", not state.value("editorMouse"))
+        end
+        table.insert(rows, #rows, {
+            label = "Mouse movement", help = "The mouse moves the cursor and clicks.",
+            text = function() return if state.value("editorMouse") then "On" else "Off" end,
+            change = toggle, press = toggle,
+        })
+    end
 
     local sel = 1
     local function build(root)
