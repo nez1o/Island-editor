@@ -1003,6 +1003,6 @@ return function(state)
             get = function() return state.on("islandEditor") end,
             set = function(value) state.set("islandEditor", value) end,
         },
-        if game.mouse then mouseOption else nil,
+        if game.captureMouse then mouseOption else nil,
     }, open, ed
 end

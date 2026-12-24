@@ -29,6 +29,11 @@ local TILE_SCALE = 0.9 -- P_Base_00's
 -- with the cursor, the original's icon is P_Book_00: 148 at 0.82, its bottom middle at (0, y), y and its tilt as the
 -- cursor's loop (SelectLoop) moves them, in N_Icon_Book (which the cursor's Select grows from 0.9 to 1.05)
 local FOCUS_SCALE = 0.82
+-- The mouse's wheel turns the grid's page (Horizons' game.mouse() counts its notches): the play state's update
+-- (0x2e5eeec) goes a page back on event 2 and on on event 3, and not past the first or the last. PAGE is the page it
+-- goes to, SHOWN the one it last showed (0x2e5fdc4 makes them the same once it is there).
+local EVENT_PREVIOUS, EVENT_NEXT, PAGE, SHOWN = 2, 3, 0x2e8, 0x30c
+local WHEEL_REST = 0.15 -- seconds between two pages: this port's own choice, for a fast wheel
 local WAIT = 8 -- seconds a chosen app waits for the phone to be put away
 
 -- our buttons: a tile of their own over the game's (whose colour the "Type" animation sets), drawn under our icon. The
@@ -270,6 +275,39 @@ return function(apps)
                 shown[button._address] = nil
                 giveBack(button)
             end
+        end
+    end)
+
+    local wheelWas, turned, turnedAt = nil, 0, -10 -- all it had turned; the part of a notch so far (a trackpad's)
+    local function wheelEvent(sequence)
+        if not game.mouse then
+            return nil
+        end
+        local _, _, _, _, _, wheel = game.mouse()
+        local now = os.clock()
+        local by = if wheel and wheelWas then wheel - wheelWas else 0
+        wheelWas = wheel
+        if by * turned < 0 or by == 0 and now - turnedAt > 1 then
+            turned = 0
+        end
+        turned += by
+        local at = sequence._address
+        if math.abs(turned) < 0.999 or sequence.event ~= EVENT_NONE or sequence.pages < 2 or now - turnedAt < WHEEL_REST
+            or mem.read("s32", at + PAGE) ~= mem.read("s32", at + SHOWN) then
+            turned = math.clamp(turned, -1, 1) -- (one page waits, not a whole spin)
+            return nil
+        end
+        local event = if turned > 0 then EVENT_PREVIOUS else EVENT_NEXT
+        turned, turnedAt = 0, now
+        return event
+    end
+    types.MenuDeviceSeq.enterPlay:before(function() -- (what it turned while the phone was away is not for it)
+        wheelWas, turned = nil, 0
+    end)
+    types.MenuDeviceSeq.updatePlay:before(function(sequence)
+        local event = wheelEvent(sequence)
+        if event then
+            sequence.event = event
         end
     end)
 

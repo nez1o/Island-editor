@@ -37,13 +37,15 @@ local R3, A, B = 0x20, 0x1, 0x2
 local UP, DOWN, LEFT, RIGHT = 0x22000, 0x88000, 0x11000, 0x44000 -- the D-pad's or the left stick's
 local NAV_FIRST, NAV_REPEAT = 0.35, 0.09
 local HINT_AFTER = 1.5 -- seconds into the first editor of a session: the pill that says how to open the panel
-local TITLE, HINT = "Camera & cursor", "Press the right stick for camera and cursor options"
+local TITLE = "Camera & cursor"
+local HINT = if game.captureMouse then "Press the right stick or right click for camera and cursor options"
+    else "Press the right stick for camera and cursor options"
 
 -- the panel: Gyroid's menu's look (menu.luau), small, at the left under the editor's D-pad guide
 local S = 1.5
 local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 40 * S, 48 * S, 6 * S, 30 * S, 34 * S
 local RADIUS, BORDER = 18 * S, 2 * S
-local ROWS = if game.mouse then 6 else 5 -- (the mouse's only where the runtime gives mods the mouse)
+local ROWS = if game.captureMouse then 6 else 5 -- (the mouse's only where the runtime gives mods the mouse)
 local PH = HEAD + PAD + ROWS * ROW + PAD + HELP + FOOT
 local CX, CY = -960 + 40 * S + PW / 2, 540 - 360 - PH / 2
 local C = {
@@ -239,7 +241,7 @@ return function(state, ed)
         },
     }
 
-    if game.mouse then -- before "Reset camera"
+    if game.captureMouse then -- before "Reset camera"
         local function toggle()
             state.set("editorMouse", not state.value("editorMouse"))
         end
