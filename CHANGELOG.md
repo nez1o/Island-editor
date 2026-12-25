@@ -4,6 +4,8 @@ The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, 
 
 ## 1.2 (2026-12-24)
 
+Downloads: [Project Horizons](https://github.com/nez1o/Island-editor/releases/tag/horizons-v1.2), [Project Dodo](https://github.com/nez1o/Island-editor/releases/tag/dodo-v1.2), [Switch](https://github.com/nez1o/Island-editor/releases/tag/switch-v1.2)
+
 Island editor:
 - The camera goes up and down with cliffs and bridges.
 - Villagers are picked up with the editor's own hand, with their animation and sounds.
