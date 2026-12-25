@@ -1,4 +1,4 @@
-Gyroid (Lua) for the Switch - v1.2 (preview)
+Gyroid (Lua) for the Switch - v1.2
 Animal Crossing: New Horizons 3.0.3 only.
 
 Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a

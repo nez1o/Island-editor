@@ -13,7 +13,7 @@ The same mod, *Gyroid's menu*, for each platform. What's new is in the [changelo
 | --- | --- | --- |
 | [Project Horizons](https://github.com/ProjectHorizons/Horizons) | **[horizons-v1.2](../../releases/tag/horizons-v1.2)** | Import the zip from the launcher's **Mods** row and turn it on |
 | [Project Dodo](https://github.com/Nycolazs/ProjectDodo) | **[dodo-v1.2](../../releases/tag/dodo-v1.2)** | Import the zip from the launcher's **Mods** row and turn it on |
-| Switch (Atmosphère), Eden, Ryujinx | **[switch-v1.2](../../releases/tag/switch-v1.2)** (preview) | Follow the zip's `README.txt` |
+| Switch (Atmosphère), Eden, Ryujinx | **[switch-v1.2](../../releases/tag/switch-v1.2)** | Follow the zip's `README.txt` |
 
 On PC you can also copy the zip's `gyroid` folder into the game folder's `mods/`.
 
