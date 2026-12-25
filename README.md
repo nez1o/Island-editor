@@ -32,8 +32,12 @@ Two apps on the NookPhone, after the game's own:
 ### Mouse on PC
 
 The island editor can be used with the mouse, but only in a Windows build of Horizons or Dodo that gives mods the mouse
-(`game.captureMouse`). No official build has that yet; for Horizons it is on the
-[`feat/mod-mouse`](https://github.com/nez1o/Horizons/tree/feat/mod-mouse) branch. Elsewhere the option isn't shown.
+(`game.captureMouse`). No official build has that yet. It is on these branches:
+
+- Horizons: [`feat/mod-mouse`](https://github.com/nez1o/Horizons/tree/feat/mod-mouse)
+- Dodo: [`feat/mod-mouse-dodo`](https://github.com/nez1o/ProjectDodo/tree/feat/mod-mouse-dodo)
+
+Elsewhere the option isn't shown.
 
 ## Playing with others
 
