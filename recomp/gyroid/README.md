@@ -10,6 +10,7 @@ Both phone apps come after the game's own apps in the NookPhone (none of the gam
   - Press the right stick in for the Camera & cursor panel: Zoom (40-200%), Angle (10-85 degrees or top-down), Turning (Smooth, Snap 90, Snap 45), Cursor speed (50-300%) and Reset. Your choices are kept.
   - The right stick turns the camera left / right, and zooms when pushed up / down.
   - Put the hand on a villager and hold A to pick them up; they come along with the cursor until you let go. Where you put them isn't saved: they walk on from there.
+  - Mouse (option, only where the game's build gives mods the mouse): click to pick up and put down, or hold and drag. Drag from empty ground to select several. Right click opens the camera panel, or takes away while terraforming.
   - D-pad down turns terraforming on or off; + cycles Cliffs / Waterscaping / Waterfall.
   - Cliffs: A raises a tile a level and Y lowers it (hold to paint). Cliffs stack right on each other's edges, up to level 4 with level-4 cliffs on; tall drops get full walls down to the ground.
 - **Rules**: trees, rugs, partitions, fences and terraforming anywhere, level 4, instant bridges, and the Slumber HUD.

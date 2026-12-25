@@ -1,15 +1,61 @@
 # Island Editor
 
-SlumberToggle, an [exlaunch](https://github.com/shadowninja108/exlaunch) code mod for **Animal Crossing: New Horizons 3.0.3**
-(build id `FF1D1C05670DB602`). It brings Slumber Island features to your main island, adds an island editor
-and stacked cliffs, and lets you switch every feature on or off in game. Tested on Switch (Atmosphère), Eden and Ryujinx.
+An island editor for **Animal Crossing: New Horizons 3.0.3**: place items anywhere, move houses and shops, place bridges
+and inclines, terraform and stack cliffs, and bring Slumber Island features to your main island.
 
-It also comes as a Luau mod, *Gyroid's menu*, so it runs on **any platform with Lua support**: Project
-Horizons on PC today, and the Switch and emulators through the [`switch/`](switch) loader (see below).
+> **Play offline and back up your save first.** Version 3.0.3 only.
 
-> **Play offline and back up your save first.** This only works on version 3.0.3, with the game language set to English.
+## Download
 
-## Features
+The same mod, *Gyroid's menu*, for each platform. What's new is in the [changelog](CHANGELOG.md).
+
+| Platform | Release | Install |
+| --- | --- | --- |
+| [Project Horizons](https://github.com/ProjectHorizons/Horizons) | **[horizons-v1.2](../../releases/tag/horizons-v1.2)** | Import the zip from the launcher's **Mods** row and turn it on |
+| [Project Dodo](https://github.com/Nycolazs/ProjectDodo) | **[dodo-v1.2](../../releases/tag/dodo-v1.2)** | Import the zip from the launcher's **Mods** row and turn it on |
+| Switch (Atmosphère), Eden, Ryujinx | **[switch-v1.2](../../releases/tag/switch-v1.2)** (preview) | Follow the zip's `README.txt` |
+
+On PC you can also copy the zip's `gyroid` folder into the game folder's `mods/`.
+
+The older exlaunch version for Switch and emulators is still there as [v0.81](../../releases/tag/v0.81). Use one or the
+other, not both.
+
+## What it does
+
+Two apps on the NookPhone, after the game's own:
+
+- **Gyroid's menu**: the switches (trees, rugs, partitions, fences and terraforming anywhere, level 4 cliffs, instant
+  bridges, the Slumber HUD), decorate any house, 1-bell bridges and inclines, unlock everything, and weather.
+- **Island Editor**: Happy Home Paradise's outdoor editor on your island (needs HHP). The controls are in
+  [the mod's README](recomp/gyroid/README.md).
+
+### Mouse on PC
+
+The island editor can be used with the mouse, but only in a Windows build of Horizons or Dodo that gives mods the mouse
+(`game.captureMouse`). No official build has that yet; for Horizons it is on the
+[`feat/mod-mouse`](https://github.com/nez1o/Horizons/tree/feat/mod-mouse) branch. Elsewhere the option isn't shown.
+
+## Playing with others
+
+The editor changes islands, so it stays out of other people's. While you play with others, local or online, as
+host or as visitor, every switch is off and both phone apps leave the phone. They come back once you play alone
+again.
+
+## What's in this repository
+
+| Folder | What it is |
+| --- | --- |
+| [`recomp/gyroid`](recomp/gyroid) | The Luau mod, the same for every platform |
+| [`switch`](switch) | The loader that runs it on a Switch or in an emulator |
+| [`source`](source) | The older exlaunch mod (v0.81), notes in [NOTES.md](NOTES.md) |
+| [`tools`](tools) | Scripts for the game files and the releases (`make_releases.py` makes all three downloads) |
+
+## The older exlaunch version (v0.81)
+
+SlumberToggle, an [exlaunch](https://github.com/shadowninja108/exlaunch) code mod (build id `FF1D1C05670DB602`, game language
+English), tested on Switch (Atmosphère), Eden and Ryujinx.
+
+### Features
 
 Each feature can be switched on or off from the **Gyroid's menu** phone app, the Island Designer app's
 "Slumber settings" menu, or `sd:/slumbertoggle/toggles.txt` (re-read every second; log in `log.txt`).
@@ -35,23 +81,9 @@ and `log.txt` says why.
 | `cliff_stack` | The cliff tool stacks a cliff on a flush edge, instantly, with solid walls |
 | `slumber_terraform`, `terraform_near_trees` | Experimental, off by default |
 
-## Playing with others
+### Install
 
-The editor changes islands, so it stays out of other people's. While you play with others, local or online, as
-host or as visitor, every switch is off and both phone apps leave the phone. They come back once you play alone
-again. The Island Designer app keeps the game's own rules: it can't be used with visitors around, while online,
-or on someone else's island.
-
-## Any platform with Lua support: the Luau version
-
-[`recomp/gyroid`](recomp/gyroid) is Island Editor as one Luau mod, *Gyroid's menu*, for
-[Project Horizons](https://github.com/ProjectHorizons/Horizons), the PC port of ACNH 3.0.3. Download
-`Island.Editor.zip` from the **[horizons-v1.1 release](../../releases/tag/horizons-v1.1)** and import it from the launcher's **Mods** row (or copy
-its `gyroid` folder into the game folder's `mods/`), then turn it on. [`switch/`](switch) runs the same mod on a Switch. Any other platform with Lua (Luau) support can run it the same way.
-
-## Install (players)
-
-Download the zip from **[Releases](../../releases)** and follow its README:
+Download the zip from the **[v0.81 release](../../releases/tag/v0.81)** and follow its README:
 
 - **Switch (Atmosphère):** copy `atmosphere/` to the root of the SD card.
 - **Eden / yuzu-based:** right-click the game > *Open Mod Data Location*, and copy the mod folder in (it holds `exefs/` and `romfs/`).
@@ -62,7 +94,7 @@ If the game hangs on the loading screen in an emulator, check that the emulator'
 Updating from v0.80 or older: also delete `atmosphere/exefs_patches/ACNH_MultiplayerDecorationUnlock` from the SD
 card (emulators: the `ACNH_MultiplayerDecorationUnlock` mod folder). Releases no longer include it.
 
-## Build (developers)
+### Build
 
 Needs [devkitPro](https://devkitpro.org/) with devkitA64 and Python 3.
 

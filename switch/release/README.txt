@@ -1,4 +1,4 @@
-Gyroid (Lua) for the Switch - preview v0.6
+Gyroid (Lua) for the Switch - v1.2 (preview)
 Animal Crossing: New Horizons 3.0.3 only.
 
 Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a
@@ -18,7 +18,16 @@ EMULATORS (EDEN, RYUJINX)
    (Eden: right-click the game > Open Mod Data Location).
 2. Turn Island Editor's mod off.
 
-NEW IN v0.6
+NEW IN v1.2 (since v0.5; the version is now the same on every platform)
+(Not yet played on a real Switch: these were tried in the PC version of the mod.)
+- Island editor: the camera goes up and down with cliffs and bridges.
+- Island editor: villagers are picked up with the editor's own hand, with their
+  animation and sounds.
+- Island editor: D-pad left opens the build menu, not the game's Season menu.
+- Island editor: the hand stays on the cursor over a building, and no longer
+  jumps up and down near the edge of a house or shop.
+- Island editor: a building picked up again right after a drop no longer sends
+  the cursor out to sea.
 - Items placed with the island editor or NHSE stay where you put them (e.g.
   furniture in water): the island no longer removes them when it loads.
 - Moved furniture is solid again once the island editor closes.

@@ -1,0 +1,26 @@
+# Changelog
+
+The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, each as its own release.
+
+## 1.2 (2026-12-24)
+
+Island editor:
+- The camera goes up and down with cliffs and bridges.
+- Villagers are picked up with the editor's own hand, with their animation and sounds.
+- D-pad left opens the build menu, never the game's Season menu.
+- The hand stays on the cursor over a building, and no longer jumps near the edge of a house or shop.
+- A building picked up again right after a drop no longer sends the cursor out to sea.
+- Moved furniture is solid again once the editor closes, and moved bridges and inclines can be walked onto again.
+- Mouse support, off by default, on Windows builds of Horizons or Dodo that give mods the mouse (see the README).
+
+Island:
+- Items placed with the editor or NHSE stay where you put them when the island loads.
+
+## Before 1.2
+
+| Version | Release |
+| --- | --- |
+| Horizons 1.1 | [horizons-v1.1](https://github.com/nez1o/Island-editor/releases/tag/horizons-v1.1) |
+| Switch 0.5 (the same mod as Horizons 1.1) | [lua-switch-v0.5](https://github.com/nez1o/Island-editor/releases/tag/lua-switch-v0.5) |
+| Switch 0.4 | [lua-switch-v0.4](https://github.com/nez1o/Island-editor/releases/tag/lua-switch-v0.4) |
+| The older exlaunch mod, 0.81 | [v0.81](https://github.com/nez1o/Island-editor/releases/tag/v0.81) |
