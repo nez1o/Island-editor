@@ -2,9 +2,16 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
+## 1.2.1 (2026-12-25)
+
+Download: [Island Editor v1.2.1](https://github.com/nez1o/Island-editor/releases/tag/v1.2.1), one file for each platform.
+
+Playing with others:
+- When another player on the island opens the island editor, you no longer turn invisible on your own screen.
+
 ## 1.2 (2026-12-24)
 
-Download: [Island Editor v1.2](https://github.com/nez1o/Island-editor/releases/tag/v1.2), one file for each platform.
+Replaced by 1.2.1.
 
 Island editor:
 - The camera goes up and down with cliffs and bridges.

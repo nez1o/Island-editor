@@ -172,6 +172,11 @@ HHP's outdoor editor on the main island, from a phone app in the hidden DIY Reci
   area middle (not through `0x13d5d30`) while the edit camera still runs; the camera then keeps the last real spot
   (`s_EditClosing`), otherwise it swung to the map middle for a moment.
 - Open request: `UiRequest 0x2df7b98(*(main+0x55b6f18), 0x6f, {player idx}, 0)` (its last argument is unused).
+- With others: the editor's player state (97, `interiorModeVisibleOff`; enter `0x23097e0`, leave `0x230a150`) runs for
+  each player on every console. Entering hides every other player (mark look+0x5f02 = 1, then look vfunc +0x4e8 with
+  false: the 12 part bits at look+0xc1f4); leaving clears the marks but shows only its own player again. So another's
+  editing hid your own player, for good. `others.luau` puts everyone else back as they were when a player of another
+  console (player+0x178 is not 0) enters or leaves. Seen working on a Horizons host with a Switch as the visitor.
 - Screen-change wipe: opening and closing the editor play HHP's interior wipe, ~1.2 s each way. The wipe page holds
   five layouts at +0x218..+0x238 (WipeInterior, Studio, WherearenIslands, CloudIsland, HotelRoom); +0x244 = the
   one in use (2 here), +0x248 = command run by its update `0x2cb73d0` (handlers `0x2cb5bc4` / `0x2cb5dc0` /

@@ -18,6 +18,7 @@ return function(state)
     local LAYOUT_VTABLE, CURSOR = 0x48a6a48, 0xa3c -- FtrEditLayout; its cursor (Vec3f), copied at the others
     local CURSOR_COPIES = { 0xa30, 0xa3c, 0xa48, 0xf10 }
     local PLAYER_POS, SAVED_POS, POS_REQUEST = 0x29a0, 0xba4, 0x4c8 -- player actor: position, saved one, request
+    local CONTROLLED_BY = 0x178 -- of a player actor: 0 is this console's own
     local MIN_X, MIN_Z, MAX_X, MAX_Z = 10, 10, 1430, 1270 -- the edit area
     local ISLAND_MIN_X, ISLAND_MIN_Z, ISLAND_MAX_X, ISLAND_MAX_Z = 160, 160, 1280, 1120
     local UI_MGR, UI_REQUEST, EXTERIOR_EDIT = 0x55b6f18, 0x2df7b98, 0x6f -- (mgr, scene, { player index byte }, 0)
@@ -980,10 +981,11 @@ return function(state)
 
     -- the player's button handler: the player is free; the app asked for the editor
     game.hook(game.base + 0x2268cd4, "b(p)", function(original, p)
-        if p ~= 0 then
+        local mine = p ~= 0 and mem.read("u32", p + CONTROLLED_BY) == 0 -- (not another console's player)
+        if mine then
             player = p
         end
-        if pending and p ~= 0 then
+        if pending and mine then
             pending = false
             local mgr = ptr(game.base + UI_MGR)
             if editorMap() and mgr ~= 0 then
@@ -1023,6 +1025,7 @@ return function(state)
     require("./editterra")(ed)
     require("./camera")(state, ed)
     require("./villagers")(ed)
+    require("./others")(ed)
     local mouseOption = require("./mouse")(state, ed)
 
     local function open() -- what the app does (also for tests)
