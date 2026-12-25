@@ -33,6 +33,12 @@ def add(z, path, name):
 
 if not os.path.isfile(os.path.join(module_romfs, "modkit", "mods.bin")):
     sys.exit("no module/romfs/modkit/mods.bin: run tools/pack.py first")
+# The services 3.0.3 asks for that exlaunch's own main.npdm lacks: without them a Switch stops the game at the boot
+# (2021-0008), and emulators don't show it.
+npdm = open(os.path.join(deploy, "main.npdm"), "rb").read()
+lacking = [s for s in ["ectx:aw", "mnpp:app", "ngc:u", "ngct:u", "notif:a", "npns:u", "olsc:u"] if npdm.count(s.encode()) < 2]
+if lacking:
+    sys.exit("main.npdm lacks services the game needs: " + ", ".join(lacking))
 with zipfile.ZipFile(out, "w") as z:
     add(z, readme, "README.txt")
     for root in roots:

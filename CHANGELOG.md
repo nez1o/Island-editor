@@ -13,6 +13,10 @@ Island editor:
 - Moved furniture is solid again once the editor closes, and moved bridges and inclines can be walked onto again.
 - Mouse support, off by default, on Windows builds of Horizons or Dodo that give mods the mouse (see the README).
 
+Switch:
+- 2026-12-25: the download was replaced. The first one stopped at the start on a real Switch (error 2021-0008), as
+  its `main.npdm` lacked 7 services the game uses. Switch 0.4 and 0.5 have the same fault.
+
 Island:
 - Items placed with the editor or NHSE stay where you put them when the island loads.
 

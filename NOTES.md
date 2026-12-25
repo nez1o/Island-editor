@@ -272,8 +272,9 @@ Spawns bridges / inclines at the cursor from HHP's exterior menu, opened on a bo
   Dead ends: N_TypeInside_05 / N_Type_06 (the other copy, drawn but not visible) and `Layout/LRoomGuide`.
   Found by poking pane visible bits live (pane +0x58 bit 0; name at +0xb0, parent +0x18).
 - **Real Switch workflow**: FTP (sys-ftpd-light, port 5000) for files; `SWITCH_FTP=<ip>:5000 tools/dbg.py`
-  for live memory (a full `find` takes ~40 s on a Switch vs ~5 min in Eden). Keep the console's own
-  exefs/main.npdm (the exlaunch one lacks services the real game needs). Screenshots: /Nintendo/Album.
+  for live memory (a full `find` takes ~40 s on a Switch vs ~5 min in Eden). `main.npdm`
+  must allow every service the real game asks for (exlaunch's own list lacks 7: the game stops at the boot with
+  2021-0008, and emulators don't show it); config.json has them all. Screenshots: /Nintendo/Album.
   spawntest23: `find` re-checks each page before reading (a scan crashed the game when memory was freed).
 - **Buildings tab (v0.65, works on a Switch 2026-11-26)**: tab 7 (kind 0x7d, label 1292) in the spawn
   menu places copies of Nook's Cranny (19), Museum (21), Resident Services (20), Able Sisters (24),

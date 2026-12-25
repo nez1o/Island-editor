@@ -19,7 +19,10 @@ EMULATORS (EDEN, RYUJINX)
 2. Turn Island Editor's mod off.
 
 NEW IN v1.2 (since v0.5; the version is now the same on every platform)
-(Not yet played on a real Switch: these were tried in the PC version of the mod.)
+(Played on a real Switch: the island loads and the island editor works. The new
+features below were each tried in the PC version of the mod.)
+- 2026-12-25: fixed the game stopping at the start on a real Switch (error
+  2021-0008). v0.4, v0.5 and the first v1.2 download have that fault.
 - Island editor: the camera goes up and down with cliffs and bridges.
 - Island editor: villagers are picked up with the editor's own hand, with their
   animation and sounds.
