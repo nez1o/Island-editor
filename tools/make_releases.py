@@ -21,7 +21,7 @@ files = {m.name[len("recomp/"):]: tar.extractfile(m).read() for m in tar if m.is
 del files["gyroid/.modkit"]
 if "gyroid/private.luau" in files:
     sys.exit("private.luau is committed: take it out first")
-version = json.loads(files["gyroid/metadata.json"])["Version"].removesuffix(".0")
+print("version", json.loads(files["gyroid/metadata.json"])["Version"])
 for folder, _, names in os.walk(romfs):
     for name in names:
         path = os.path.join(folder, name)
@@ -30,8 +30,8 @@ for folder, _, names in os.walk(romfs):
             files["gyroid/romfs/" + inside] = open(path, "rb").read()
 
 os.makedirs(out, exist_ok=True)
-for platform in ["Horizons", "Dodo"]:
-    path = os.path.join(out, f"Island-Editor-v{version}-{platform}.zip")
+for platform in ["Project-Horizons", "Project-Dodo"]:
+    path = os.path.join(out, f"Island-Editor-{platform}.zip")
     with zipfile.ZipFile(path, "w") as z:
         for name in sorted(files):
             info = zipfile.ZipInfo(name, stamp)
@@ -40,5 +40,5 @@ for platform in ["Horizons", "Dodo"]:
             z.writestr(info, files[name])
     print(f"{len(files)} files -> {path}")
 subprocess.run([sys.executable, os.path.join(root, "switch", "tools", "make_zip.py"),
-                os.path.join(out, f"Island-Editor-v{version}-Switch.zip"),
+                os.path.join(out, "Island-Editor-Switch.zip"),
                 os.path.join(root, "switch", "release", "README.txt"), deploy, romfs, date], check=True)

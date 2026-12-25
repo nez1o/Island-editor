@@ -1,10 +1,10 @@
 # Changelog
 
-The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, each as its own release.
+The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
 ## 1.2 (2026-12-24)
 
-Downloads: [Project Horizons](https://github.com/nez1o/Island-editor/releases/tag/horizons-v1.2), [Project Dodo](https://github.com/nez1o/Island-editor/releases/tag/dodo-v1.2), [Switch](https://github.com/nez1o/Island-editor/releases/tag/switch-v1.2)
+Download: [Island Editor v1.2](https://github.com/nez1o/Island-editor/releases/tag/v1.2), one file for each platform.
 
 Island editor:
 - The camera goes up and down with cliffs and bridges.
