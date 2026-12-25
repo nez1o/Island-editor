@@ -33,7 +33,7 @@ Island:
 
 | Version | Release |
 | --- | --- |
-| Horizons 1.1 | [horizons-v1.1](https://github.com/nez1o/Island-editor/releases/tag/horizons-v1.1) |
+| Horizons 1.1 | no longer available |
 | Switch 0.5 (the same mod as Horizons 1.1) | removed: it could stop at the start on a real Switch ([source](https://github.com/nez1o/Island-editor/tree/lua-switch-v0.5)) |
 | Switch 0.4 | removed: it could stop at the start on a real Switch ([source](https://github.com/nez1o/Island-editor/tree/lua-switch-v0.4)) |
-| The older exlaunch mod, 0.81 | [v0.81](https://github.com/nez1o/Island-editor/releases/tag/v0.81) |
+| The older exlaunch mod, 0.81 | no longer available |

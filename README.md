@@ -18,9 +18,6 @@ platform. What's new is in the [changelog](CHANGELOG.md).
 
 On PC you can also copy the zip's `gyroid` folder into the game folder's `mods/`.
 
-The older exlaunch version for Switch and emulators is still there as [v0.81](../../releases/tag/v0.81). Use one or the
-other, not both.
-
 ## What it does
 
 Two apps on the NookPhone, after the game's own:
@@ -88,7 +85,7 @@ and `log.txt` says why.
 
 ### Install
 
-Download the zip from the **[v0.81 release](../../releases/tag/v0.81)** and follow its README:
+It can no longer be downloaded: build it as below. Use it or the current version, not both.
 
 - **Switch (Atmosphère):** copy `atmosphere/` to the root of the SD card.
 - **Eden / yuzu-based:** right-click the game > *Open Mod Data Location*, and copy the mod folder in (it holds `exefs/` and `romfs/`).
