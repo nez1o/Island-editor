@@ -2,9 +2,30 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
+## 1.3 (2026-12-28)
+
+Download: [Island Editor v1.3](https://github.com/nez1o/Island-editor/releases/tag/v1.3), one file for each platform.
+
+Island editor:
+- The item list (D-pad right) offers all of the catalogue that can stand outdoors, also without Happy Home
+  Paradise's own unlocks, and has a tab for rugs.
+- Happy Home Paradise's tutorial screens no longer come up on the island.
+- You go up into the air as the editor opens, and land with an animation as it closes.
+- Bridges, inclines and buildings: less work each frame, felt most on a Switch.
+- Switch: the right stick only turns the camera. Zoom is in the Camera & cursor panel.
+
+Mouse (Windows builds that give mods the mouse, see the README):
+- In the item list the game's hand follows the mouse in every direction, and a click opens a tab.
+- The middle button scrolls the list, as in a web browser. The right button closes it.
+- The pointer is exact while the island is shown curved.
+
+Playing with others:
+- As before, everything is off while you play with others. New: what another player's own build of the mod sends is
+  not obeyed either, so it can't edit your island through this one.
+
 ## 1.2.1 (2026-12-25)
 
-Download: [Island Editor v1.2.1](https://github.com/nez1o/Island-editor/releases/tag/v1.2.1), one file for each platform.
+Replaced by 1.3.
 
 Playing with others:
 - When another player on the island opens the island editor, you no longer turn invisible on your own screen.

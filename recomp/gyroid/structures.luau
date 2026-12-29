@@ -28,6 +28,13 @@ return function(ed)
     function ed.queueShape(idx) -- its walkable shape built again (its type's builder) once the editor has closed
         shapePending[idx] = true
     end
+    local othersShapes = false
+    function ed.sharedShape(idx, gone) -- the same for one another player changed: also with no editor closed here
+        shapePending[idx], othersShapes = true, true
+        if gone then
+            removePending[idx] = true
+        end
+    end
     local shapeWait = 0
 
     local ZERO_RECORD = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
@@ -398,6 +405,20 @@ return function(ed)
         return true
     end
 
+    function ed.removeRecord(idx) -- one another player removed (builds.luau)
+        for _, a in bodiesOf(idx) do
+            table.insert(shrink, { h = ed.handle(a), f = 0, y = mem.read("f32", a + POS + 4), parts = partsOf(a) })
+        end
+        for _, list in { new, overrides } do
+            for i = #list, 1, -1 do
+                if list[i].idx == idx then
+                    table.remove(list, i)
+                end
+            end
+        end
+        ed.writeRecord(idx, ZERO_RECORD)
+    end
+
     -- the editor's closing restore brings a removed record back: emptied again, its actors deleted
     local function keepRemoved()
         if #removed == 0 or not ed.records() then
@@ -442,7 +463,7 @@ return function(ed)
     end
 
     local function rebuildShapes()
-        if next(shapePending) == nil or not ed.editorClosed or not ed.stage() then
+        if next(shapePending) == nil or not (ed.editorClosed or othersShapes and ed.layout() == 0) or not ed.stage() then
             shapeWait = 0
             return
         end
@@ -473,7 +494,7 @@ return function(ed)
         table.clear(shapePending)
         table.clear(removePending)
         shapeWait = 0
-        ed.editorClosed = false
+        ed.editorClosed, othersShapes = false, false
         ed.syncSaveCopies()
     end
 

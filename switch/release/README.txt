@@ -1,4 +1,4 @@
-Gyroid (Lua) for the Switch - v1.2.1
+Gyroid (Lua) for the Switch - v1.3
 Animal Crossing: New Horizons 3.0.3 only.
 
 Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a
@@ -17,6 +17,16 @@ EMULATORS (EDEN, RYUJINX)
 1. Copy the "Gyroid Lua" folder into the game's mod folder
    (Eden: right-click the game > Open Mod Data Location).
 2. Turn Island Editor's mod off.
+
+NEW IN v1.3
+- Island editor: the item list (D-pad right) offers all of the catalogue that
+  can stand outdoors, also without Happy
+  Home Paradise's own unlocks, and has a tab for rugs.
+- Island editor: Happy Home Paradise's tutorial screens no longer come up.
+- Island editor: you go up into the air as it opens and land as it closes.
+- Island editor: less work each frame around bridges, inclines and buildings.
+- Island editor: the right stick only turns the camera. Zoom is in the Camera &
+  cursor panel (press the right stick in).
 
 NEW IN v1.2 (since v0.5; the version is now the same on every platform)
 (Played on a real Switch: the island loads and the island editor works. The new

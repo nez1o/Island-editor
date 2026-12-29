@@ -8,6 +8,10 @@
 -- it, then its apply (0x1293458) a frame or two later, as the tool's swing does; water is applied three times, as the
 -- water tool does. A cliff tile the tool can't change from beside it (a pit, level 4, a tile it said no to) changes at
 -- once through the terrain update stacked cliffs use (cliffs.luau), unless something is on it or a building is over it.
+-- With others on the island the game's own requests don't carry it: they are refused beside another player, and a
+-- visitor's are done from the island console's record of them, which knows nothing of the editor. So then every change
+-- is made on this console at once, cliffs as above and water from the block the game's check works out, and the
+-- finished land goes to the others (cliffs.luau, sync.luau).
 local acnh = require("@acnh")
 local pill = require("./pill")
 
@@ -39,8 +43,12 @@ return function(ed)
 
     local function elevation(x, z) -- the terrain's level byte (the height query reads a fall's top as the river)
         local S = ed.saveMain()
-        if S == 0 then
-            return -1
+        if S == 0 then -- a visitor: this island's save isn't here, so from the land as it is shown
+            local t, gx, gz = state.landTiles(), math.floor(x / 10) - 16, math.floor(z / 10) - 16
+            if not t or gx < 0 or gz < 0 or gx >= W or gz >= H then
+                return -1
+            end
+            return mem.read("u8", t + (gx * H + gz) * TILE + ELEV)
         end
         local grid = S + SAVE_GRID
         local tiles = mem.read("u64", grid + 8) + mem.read("u64", grid + 0x10)
@@ -54,15 +62,24 @@ return function(ed)
         return math.max(elevation(x, z), 0) * LEVEL
     end
 
-    local function landBlock() -- player 0's land-making block
+    local function editorPlayer()
+        local l = ed.layout()
+        local who = if l ~= 0 then mem.read("u8", l + 0x5d0) else 0
+        return if who < 8 then who else 0
+    end
+    local function landBlock() -- the editor's player's land-making block (a visitor is not player 0)
         local g = ptr(game.base + BLOCK_GOT)
         local blk = if g ~= 0 then ptr(g) else 0
-        return if blk ~= 0 then blk + 0x20 else 0
+        return if blk ~= 0 then blk + 0x20 + editorPlayer() * 0x740 else 0
+    end
+    local function together()
+        return ed.together ~= nil and ed.together()
     end
 
     -- the check for tile (tx, tz) with the player pretended at (px, y, pz): 2 = refused
     local request = mem.alloc(0x40)
-    local function check(blk, tx, tz, y, px, pz, water)
+    -- (quietly: it only works the change out, asking nobody: 0x21e26e0 asks if the request's byte +0x11 is set)
+    local function check(blk, tx, tz, y, px, pz, water, quietly)
         for k = 0, 0x38, 8 do
             mem.write("u64", request + k, 0)
         end
@@ -72,9 +89,16 @@ return function(ed)
         mem.write("u32", request + 0x24, 1)
         mem.write("u32", blk + 440, 0)
         mem.write("u64", blk + 280, 0x100000000)
+        local asks = mem.read("u8", blk + 0x1c0 + 0x11)
+        if quietly then
+            mem.write("u8", blk + 0x1c0 + 0x11, 0)
+        end
         state.tfChecking = true -- (not a stack for cliffs.luau)
         local ok, r = pcall(game.call, game.base + (if water then WATER_CHECK else CLIFF_CHECK), "u(pp)", blk + 0x1c0, request)
         state.tfChecking = false
+        if quietly then
+            mem.write("u8", blk + 0x1c0 + 0x11, asks)
+        end
         if not ok then
             error(r)
         end
@@ -94,8 +118,7 @@ return function(ed)
     -- Where the pretended player stands decides what the check does, as with the real tool: on the tile's level =
     -- raise or dig, a level below = lower the cliff, beside water (12 over it) = fill it. Refused from there: the
     -- other sides, then standing on the tile itself. The check's answer, and whether a fallback answered
-    local function prepare(blk, tx, tz, water, down, corner)
-        local ht = ed.groundAt(tx, tz)
+    local function bestStand(tx, tz, ht, water, down, corner) -- -> where to stand, and at what height
         local sides = if corner == 1 then CORNERS else SIDES
         local pick, best, py = 1, math.huge, ht
         for k, s in sides do
@@ -109,8 +132,10 @@ return function(ed)
                 pick, best, py = k, d, h
             end
         end
-        local px, pz = tx + sides[pick][1], tz + sides[pick][2]
-        local y = if down then py else ht
+        return tx + sides[pick][1], tz + sides[pick][2], if down then py else ht
+    end
+    local function prepare(blk, tx, tz, water, down, corner)
+        local px, pz, y = bestStand(tx, tz, ed.groundAt(tx, tz), water, down, corner)
         local r = check(blk, tx, tz, y, px, pz, water)
         local fallback = false
         if r == 2 then
@@ -175,7 +200,12 @@ return function(ed)
             note("Cliffs can't go any higher")
             return false
         end
-        local stand = if j.direct or blk == 0 then nil else sideAt(tx, tz, if j.down then ht - LEVEL else ht)
+        local others = together()
+        if others and state.someoneAt(math.floor(tx / 10), math.floor(tz / 10)) then
+            note("Someone is standing there")
+            return false
+        end
+        local stand = if j.direct or others or blk == 0 then nil else sideAt(tx, tz, if j.down then ht - LEVEL else ht)
         if stand then
             local py = ed.groundAt(tx + stand[1], tz + stand[2])
             if check(blk, tx, tz, if j.down then py else ht, tx + stand[1], tz + stand[2], false) ~= 2 then
@@ -201,6 +231,95 @@ return function(ed)
         print(`island editor: cliff {if j.down then "lowered" else "raised"} to level {if j.down then e else e + 2} at ({tx}, {tz})`)
         ed.fx("道造成煙：四角", if j.down then "道造成消失煙" else "道造成煙：四角", vector.create(tx, ht, tz), 0.7)
         return false
+    end
+
+    -- ---- water with others here -----------------------------------------------------------------------------------
+
+    -- The check starts working out the land it leads to, in the player's own land record (*[main+4ab4fb8] + 0x13f0 each,
+    -- which one: 0x2482d8c): the 3 x 3 block at +0x5b8, whether it is one at +0x644, its job at +0x678 and how that
+    -- stands at +0x670 (1: still at it)
+    local RECORDS_GOT, RECORD, WHICH_RECORD = 0x4ab4fb8, 0x13f0, 0x2482d8c
+    local R_ON, R_BLOCK, R_VALID, R_STATE, R_JOB = 0x13d4, 0x5b8, 0x644, 0x670, 0x678
+    local CENTRE = 12 + 4 * TILE -- of a block: its middle tile
+    local playerByte = mem.alloc(8)
+
+    local function record()
+        mem.write("u8", playerByte, editorPlayer())
+        local i = game.call(game.base + WHICH_RECORD, "u(pu)", playerByte, 1)
+        local all = ptr(ptr(game.base + RECORDS_GOT))
+        if all == 0 or i > 7 or mem.read("u8", all + i * RECORD + R_ON) == 0 then
+            return 0
+        end
+        return all + i * RECORD
+    end
+
+    -- the block the last check led to, once worked out: it is this tile's, and digs or fills as it should
+    local function workedOut(tx, tz, down)
+        local r = record()
+        if r == 0 then
+            return nil, "no record"
+        elseif mem.read("u64", r + R_JOB) ~= 0 and mem.read("u32", r + R_STATE) == 1 then
+            return nil, "wait"
+        elseif mem.read("u8", r + R_VALID) == 0 then
+            return nil, "nothing to change"
+        end
+        local b = r + R_BLOCK
+        if mem.read("s16", b) ~= math.floor(tx / 10) or mem.read("s16", b + 2) ~= math.floor(tz / 10) then
+            return nil, "another tile's"
+        end
+        local t = state.landTiles()
+        if not t then
+            return nil, "no land"
+        end
+        local now = t + ((mem.read("s16", b) - 16) * H + mem.read("s16", b + 2) - 16) * TILE
+        if mem.read("u16", b + CENTRE) == mem.read("u16", now) and mem.read("u8", b + CENTRE + ELEV) == mem.read("u8", now + ELEV) then
+            return nil, "no change"
+        elseif state.dryLand(mem.read("u16", b + CENTRE)) ~= down then
+            return nil, if down then "digs" else "fills"
+        end
+        return b, nil
+    end
+
+    local shared = nil -- a water change on its way: { x, z, h, y, blk, down, stands, i, frames }
+    local SHARED_FRAMES = 60 -- a stand's block is waited for this long
+    local function shareWater(j, blk, tx, tz, ht)
+        local px, pz, y = bestStand(tx, tz, ht, true, j.down, j.corner)
+        local stands = { { px, pz } }
+        for _, t in TRY do
+            table.insert(stands, { tx + t[1], tz + t[2] })
+        end
+        shared = { fall = j.corner == 2, x = tx, z = tz, h = ht, y = y, blk = blk, down = j.down, stands = stands, i = 0, frames = -1, why = {} }
+    end
+    local function shareStep()
+        local s = shared
+        if s.frames >= 0 then
+            local b, why = workedOut(s.x, s.z, s.down)
+            if b then
+                state.landPut(b, false, true, if s.fall then (if s.down then "WaterFallBury" else "WaterFallMake")
+                    else (if s.down then "RiverBury" else "RiverDigOut"))
+                print(`island editor: water {if s.down then "taken away" else "made"} at ({math.floor(s.x)}, {math.floor(s.z)}), for the others too`)
+                ed.fx("道造成煙：四角", if s.down then "道造成煙：戻す" else "道造成煙：角丸", vector.create(s.x, s.h, s.z), 0.7)
+                shared = nil
+                return
+            end
+            s.frames += 1
+            if why == "wait" and s.frames < SHARED_FRAMES then
+                return
+            end
+            table.insert(s.why, why)
+        end
+        s.frames = -1
+        while s.i < #s.stands do
+            s.i += 1
+            local at = s.stands[s.i]
+            if check(s.blk, s.x, s.z, s.y, at[1], at[2], true, true) ~= 2 then
+                s.frames = 0
+                return
+            end
+            table.insert(s.why, "no")
+        end
+        print(`island editor: no water change at ({math.floor(s.x)}, {math.floor(s.z)}) - {table.concat(s.why, ", ")}`)
+        shared = nil
     end
 
     -- ---- jobs: a tile each, run on the game's frame --------------------------------------------------------------
@@ -262,6 +381,10 @@ return function(ed)
     end
 
     local function tick()
+        if shared then
+            shareStep()
+            return
+        end
         for _ = 1, 4 do -- up to 4 tiles a frame
             if cur.wait > 0 then
                 cur.wait -= 1
@@ -315,6 +438,14 @@ return function(ed)
                     return
                 end
                 continue
+            end
+            if together() then
+                if state.someoneAt(math.floor(tx / 10), math.floor(tz / 10)) then
+                    note("Someone is standing there")
+                    continue
+                end
+                shareWater(j, blk, tx, tz, ht)
+                return
             end
             local r, fallback = prepare(blk, tx, tz, j.water, j.down, j.corner)
             if r == 2 then
@@ -425,7 +556,7 @@ return function(ed)
         if ed.tfMode and (ed.layout() == 0 or not ed.map()) then
             ed.tfMode = false -- the editor closed
         end
-        if #jobs > 0 or cur.wait > 0 then
+        if #jobs > 0 or cur.wait > 0 or shared then
             tick()
         end
     end)

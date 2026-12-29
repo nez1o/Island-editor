@@ -68,7 +68,8 @@ local function set(name, v)
     game.data[name] = v
 end
 
-local state = { on = on, set = set, value = value } -- for the features in their own files
+-- (shares: whether what the editor does goes to the others and theirs comes here: sync.luau)
+local state = { on = on, set = set, value = value, shares = PRIVATE } -- for the features in their own files
 
 -- ---- decorate any house (ACNH_MultiplayerDecorationUnlock's main changes) -----------------------------------------
 --   House.isPlayersOwn   whose house it is: everyone's own (the patch: at 12 of its calls)
@@ -79,9 +80,16 @@ local state = { on = on, set = set, value = value } -- for the features in their
 -- the game's decorating guide, D-pad right / down, came up outdoors and on the title screen).
 
 local inHouse = false -- the stage is a player's house (PlayerHouse...), looked at once a frame
+local STAGE_GOT, stageKnown = 0x4ab6298, nil -- the stage's number, and the one looked up
 game.onFrame(function()
+    local at = mem.read("u64", game.base + STAGE_GOT)
+    local number = if at ~= 0 then mem.read("s16", at) else nil
+    if number ~= nil and number == stageKnown then
+        return
+    end
     local ok, stage = pcall(acnh.stage)
     inHouse = ok and type(stage) == "string" and string.sub(stage, 1, 11) == "PlayerHouse"
+    stageKnown = if ok and type(stage) == "string" then number else nil
 end)
 
 local function decorating()

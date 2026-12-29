@@ -205,6 +205,14 @@ return function(state)
         end
         return original(map, spot)
     end)
+    -- the island editor's item list looks for a free spot itself (0x138a480: the spot it finds, what is asked: the
+    -- layer +0x18), a rug's in the rugs' layer (6: 0x13c8d6c), which only rooms have: outdoors in a furniture's (0)
+    hook(0x138a480, "i(pp)", function(original, found, asked)
+        if asked ~= 0 and mem.read("u32", asked + 0x18) == RUG_MODE and on("outdoorRugs") and not indoors() then
+            mem.write("u32", asked + 0x18, 0)
+        end
+        return original(found, asked)
+    end)
 
     -- ---- level-4 cliffs --------------------------------------------------------------------------------------------
 

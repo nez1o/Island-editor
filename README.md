@@ -35,7 +35,8 @@ The island editor can be used with the mouse, but only in a Windows build of Hor
 - Horizons: [`feat/mod-mouse`](https://github.com/nez1o/Horizons/tree/feat/mod-mouse)
 - Dodo: [`feat/mod-mouse-dodo`](https://github.com/nez1o/ProjectDodo/tree/feat/mod-mouse-dodo)
 
-Elsewhere the option isn't shown.
+Elsewhere the option isn't shown. The item list's middle-button scrolling and hand pointer need these branches as of
+2026-12-28 (`game.hidePointer`).
 
 ## Playing with others
 

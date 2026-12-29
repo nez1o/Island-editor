@@ -37,6 +37,7 @@ return function(state)
     local RECORD_VT_GOT, RECORD_VT2_GOT, BUILDING_KINDS_GOT = 0x4ac4608, 0x4ab2010, 0x4ab5008
 
     local ed = { state = state }
+    state.ed = ed
 
     local function ptr(at) -- (a value past 2^53 comes as a string: no address, 0)
         local v = if at == 0 then 0 else mem.read("u64", at)
@@ -59,9 +60,12 @@ return function(state)
 
     local swapped = nil -- play modes made Happy Home Paradise's for the editor's building check: { { at, value } }
 
+    local stageAt = 0
     local function stage() -- the main island, not Happy Home Paradise's own play
-        local s = ptr(game.base + STAGE_GOT)
-        if s == 0 or mem.read("s16", s) ~= MAIN_FIELD then
+        if stageAt == 0 then -- (its place, which stays; asked many times a frame)
+            stageAt = ptr(game.base + STAGE_GOT)
+        end
+        if stageAt == 0 or mem.read("s16", stageAt) ~= MAIN_FIELD then
             return false
         end
         if swapped then
@@ -179,7 +183,9 @@ return function(state)
     -- picture and away, then rest 1192 above or below its middle, just past a 16:9 picture's edge, and are still drawn:
     -- a taller window showed them as a red band. Each is hidden while it rests.
     local REST = 1191
+    local PANE_Y = 0x34 -- a pane's height (its place is at +0x30), read each frame
     local wipes = {} -- page -> its columns (or false until its panes are there)
+    local used = {} -- those that have moved: there are five, one is ever used, and the others lie over the middle
     ui.pages.InteriorWipePage.onBuilt(function(page)
         wipes[page] = false
         page:onUpdate(function()
@@ -189,7 +195,7 @@ return function(state)
     acnh.types.ViewPage.destroy:after(function(view)
         for page in wipes do
             if page.view._address == view._address then
-                wipes[page] = nil
+                wipes[page], used[page] = nil, nil
             end
         end
     end)
@@ -204,13 +210,16 @@ return function(state)
                         found = nil
                         break
                     end
-                    found[i + 1] = { pane = pane, hidden = false }
+                    found[i + 1] = { pane = pane, hidden = false, y = pane._address + PANE_Y }
                 end
                 columns = found or false
                 wipes[page] = columns
             end
-            for _, column in columns or {} do
-                local resting = math.abs(column.pane.translate.y) >= REST
+            if columns and not used[page] then
+                used[page] = mem.read("f32", columns[1].y) ~= 0 or nil
+            end
+            for _, column in if used[page] then columns else {} do
+                local resting = math.abs(mem.read("f32", column.y)) >= REST
                 if resting and not column.hidden and column.pane.visible then
                     column.pane.visible, column.hidden = false, true
                 elseif not resting and column.hidden then
@@ -220,6 +229,15 @@ return function(state)
         end
     end
     game.onFrame(ed.restWipes)
+    function ed.curtain() -- how far its columns are from the middle: 0 it covers all, REST it is open (or there is none)
+        local least = REST
+        for page in used do
+            for _, column in wipes[page] or {} do
+                least = math.min(least, math.abs(mem.read("f32", column.y)))
+            end
+        end
+        return least
+    end
 
     -- The client's theme that Happy Home Paradise's designing shows at the bottom left (WherearenThemeForCatalogLikePage,
     -- layout StorageInteriorWherearenIslandsTheme: its name over a zigzag band, "Construction Job Site" here): none on
@@ -243,6 +261,10 @@ return function(state)
     end
     function ed.idle()
         return ed.cursorMode() and not ed.busy() and ed.editState() == CURSOR_STATE and next(menusOver) == nil
+    end
+
+    function ed.menuOver() -- one of the game's menus is over the editor (its item list)
+        return next(menusOver) ~= nil
     end
 
     function ed.forgetMenus()
@@ -311,18 +333,66 @@ return function(state)
         game.call(game.base + DELETE, "v(p)", a)
     end
 
+    -- The building bodies (houses, shops, bridges, inclines). Looking through every actor each frame was felt on a
+    -- Switch: those known are checked each frame, and the rest of the actors are looked through a part a frame, all of
+    -- them while something is being built (ed.spawnRecord).
+    local PARTS_OF, BUILT_FOR = 8, 4 -- this port's own choices: frames to look through all; seconds after a building's start
     local bodies, bodiesFrame = {}, -1
-    function ed.bodies() -- building bodies (houses, shops, bridges, inclines), found once a frame
+    local places, order = {}, {} -- the actors' array: index -> a body there; those indices in order
+    local bodyTable, bodyPart, builtAt = 0, 0, -10
+    function ed.building() -- something was built just now
+        return os.clock() - builtAt < BUILT_FOR
+    end
+    function ed.bodies()
         if bodiesFrame ~= frame then
             bodiesFrame = frame
             table.clear(bodies)
+            local tab = actorTable()
+            local arr = if tab ~= 0 then ptr(tab + 8) else 0
+            if arr == 0 then
+                table.clear(places)
+                table.clear(order)
+                bodyTable = 0
+                return bodies
+            end
             local want = game.base + BODY_VT
-            ed.actors(function(a)
-                if mem.read("u64", a) == want then
+            local count = math.min(mem.read("u32", tab), 0x1000)
+            local first, step = 0, 1
+            if arr == bodyTable and not ed.building() then
+                bodyPart = (bodyPart + 1) % PARTS_OF
+                first, step = bodyPart, PARTS_OF
+            else
+                table.clear(places)
+                table.clear(order)
+                bodyTable = arr
+            end
+            local more = false
+            for i = first, count - 1, step do
+                local a = mem.read("u64", arr + i * 8)
+                if a ~= 0 and mem.read("u64", a) == want then
+                    if not places[i] then
+                        table.insert(order, i)
+                        more = true
+                    end
+                    places[i] = a
+                end
+            end
+            if more then
+                table.sort(order)
+            end
+            for k = #order, 1, -1 do
+                local i = order[k]
+                if not (i < count and mem.read("u64", arr + i * 8) == places[i] and mem.read("u64", places[i]) == want) then
+                    places[i] = nil
+                    table.remove(order, k)
+                end
+            end
+            for _, i in order do
+                local a = places[i]
+                if bit32.band(mem.read("u32", a + 0x248), 2) == 0 then
                     table.insert(bodies, a)
                 end
-                return false
-            end)
+            end
         end
         return bodies
     end
@@ -350,6 +420,13 @@ return function(state)
             local S = saveMain()
             local r = if S ~= 0 then ed.saveView(S + BUILDINGS_VIEW) else 0
             recordsAt = if r ~= 0 then r else nil
+            -- (a visitor's console has no save of the island: the list of its buildings, laid out the same way)
+            if S == 0 and ed.stage() then
+                local first = ed.landEntry(0)
+                if first ~= 0 and ed.landEntry(1) - first == 0x14 and ed.landEntry(46) - first == 46 * 0x14 then
+                    recordsAt = first
+                end
+            end
         end
         return recordsAt
     end
@@ -436,6 +513,7 @@ return function(state)
             print("island editor: no building list")
             return nil
         end
+        builtAt = os.clock()
         return game.call(game.base + BUILDING_SPAWN, "u(ppu)", field + SPAWNER, makeRecord(entry), idx)
     end
 
@@ -682,8 +760,82 @@ return function(state)
         end
     end
 
+    -- The dust of a cliff another player changed: the editor's cursor and its smoke are only there while this console
+    -- edits, but every player has a white cloud of their own (the effect list's user "Player": what comes when something
+    -- is crafted; the cliff tool's own cloud is as brown as the soil), played through this console's player: their XLink
+    -- part (actor +0x80) has the user at +0x2b0 (set up: bit 0 of +0x2a8), with its effects' object at +0x1550 (ready: 5
+    -- at 0x10 before; 0x3739180 makes it; the sounds' is at +0x14a8). It is about 16 wide at scale 1, a square is 10.
+    local CLOUD, CLOUD_SCALE, CLOUD_UP = "作業台：完成煙", 0.8, 3
+    local ACTOR_XLINK, XLINK_SET_UP, XLINK_USER, USER_EFFECTS = 0x80, 0x2a8, 0x2b0, 0x1550
+    local PLAYER_AT = 0x29a0
+    local dustTold = false
+    function ed.dust(at)
+        if ed.layout() ~= 0 and objOfCtx(effectCtx) ~= 0 then
+            ed.fx("道造成煙：四角", nil, at, 0.7) -- (editing too: the editor's own)
+        elseif #fxQueue < 8 then
+            table.insert(fxQueue, { dust = true, at = at })
+        end
+    end
+    local function playDust(at)
+        for _, p in acnh.actors("PlayerActor") do
+            local part = if p:isLocal() then ptr(p._address + ACTOR_XLINK) else 0
+            local user = if part ~= 0 and bit32.btest(mem.read("u8", part + XLINK_SET_UP), 1) then ptr(part + XLINK_USER) else 0
+            if user ~= 0 then
+                local obj = if mem.read("u32", user + USER_EFFECTS - 0x10) == 5 then ptr(user + USER_EFFECTS) else 0
+                if obj ~= 0 and emit(obj, CLOUD, vector.create(at.x, at.y + CLOUD_UP, at.z), CLOUD_SCALE) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    -- A sound someone's own list has: this console's player has the terraforming ones (CliffMake, RiverDigOut, ...)
+    local USER_SOUNDS = 0x14a8
+    local function soundOf(actor, name) -- (on the game's frame) -> played
+        local part = if actor ~= 0 then ptr(actor + ACTOR_XLINK) else 0
+        local user = if part ~= 0 and bit32.btest(mem.read("u8", part + XLINK_SET_UP), 1) then ptr(part + XLINK_USER) else 0
+        if user == 0 or mem.read("u32", user + USER_SOUNDS - 0x10) ~= 5 then
+            return false
+        end
+        local sounds = ptr(user + USER_SOUNDS)
+        return sounds ~= 0 and emit(sounds, name)
+    end
+    ed.soundOf = soundOf
+    local EARSHOT = 250 -- this port's own choice: further than this from the player nothing is heard (a square is 10)
+    -- A sound another player's change makes here: the one the editor makes for them, from the editor itself while this
+    -- console edits (its player's list sleeps then: 4, not 5), else from its list (sounds.luau)
+    local EDITORS = { CliffMake = "道造成煙：四角", CliffBreak = "道造成消失煙", RiverDigOut = "道造成煙：角丸",
+        RiverBury = "道造成煙：戻す", WaterFallMake = "道造成煙：角丸", WaterFallBury = "道造成煙：戻す", PickUp = "家具をつかむ",
+        Drop = "家具をはなす", Rotate = "90度回転させる", Move = "家具をつかんだ状態でユニット移動" }
+    function ed.soundAt(name, at)
+        for _, p in acnh.actors("PlayerActor") do
+            if p:isLocal() then
+                local here = readVec(p._address + PLAYER_AT)
+                if ed.layout() ~= 0 then -- (editing: from where the editor looks)
+                    here = ed.cursor()
+                end
+                if math.abs(here.x - at.x) + math.abs(here.z - at.z) >= EARSHOT then
+                    return false
+                end
+                if ed.layout() ~= 0 and EDITORS[name] then
+                    local s = objOfCtx(soundCtx) -- (known once something was pointed at)
+                    if s ~= 0 and emit(s, EDITORS[name]) then
+                        return true
+                    end
+                end
+                return EDITORS[name] ~= nil and ed.editorSound(EDITORS[name]) or soundOf(p._address, name)
+            end
+        end
+        return false
+    end
+
     local function runFx()
         for _, r in fxQueue do
+            if r.dust and not playDust(r.at) and not dustTold then
+                dustTold = true
+                print("island editor: no dust to show for another player's cliff")
+            end
             if r.effect then
                 local e = objOfCtx(effectCtx)
                 if e ~= 0 then
@@ -753,6 +905,11 @@ return function(state)
         return if b ~= 0 and ed.structureOf(b) == 0 then b else 0
     end
 
+    function ed.standable(x, z) -- a player can be put here
+        return x > ISLAND_MIN_X and x < ISLAND_MAX_X and z > ISLAND_MIN_Z and z < ISLAND_MAX_Z
+            and dry(x, z) and inBuilding(x, z) == 0
+    end
+
     local function warpTarget()
         if not editorMap() or not warpArmed or not atCentre() or not closedWithB() then
             return nil
@@ -799,6 +956,153 @@ return function(state)
     end
 
     -- the editor is allowed on the main island
+    -- As it opens (0x13c9c08) the editor may first show Happy Home Paradise's guide to its buttons (0x13c9540: the
+    -- layout, which text; no = it goes on without), here each time: not on the island
+    local starting = false
+    game.hook(game.base + 0x13c9c08, "v(p)", function(original, l)
+        starting = editorMap()
+        local ok, problem = pcall(original, l)
+        starting = false
+        if not ok then
+            error(problem, 0)
+        end
+    end)
+    game.hook(game.base + 0x13c9540, "b(pu)", function(original, l, text)
+        if starting then
+            print(`island editor: guide {text} left out`)
+            return false
+        end
+        if editorMap() then
+            print(`island editor: guide {text} asked for`)
+        end
+        return original(l, text)
+    end)
+    -- The item list's guides (furniture-selection tips and the like): each has a check whether it is still to be shown,
+    -- which asks for a mark in Happy Home Paradise's save; without that save they came each time. Not on the island
+    for _, check in { 0x3453048, 0x3453208, 0x34533c4, 0x34534b8, 0x345359c, 0x3453680, 0x345377c, 0x345385c } do
+        game.hook(game.base + check, "b(p)", function(original, x)
+            if editorMap() then
+                return false
+            end
+            return original(x)
+        end)
+    end
+    -- The item list (0x3444280 fills it; the items it offers, a bit each, at +0x1069a0) has what Happy Home Paradise
+    -- unlocked, and nothing when that save isn't there: a visitor, and an island that hasn't got it. Here it offers
+    -- every item, put in where the fill asks for the player's flag (its lists are together then, its own sorting out
+    -- still to come: outdoors 0x3451b90 leaves out what can't stand there). Which are real items is read from the
+    -- game's item table as it is loaded ([main+4ac0428]: the first id +0x1f8, how many +0x1d8, a row each +0x1e0): a
+    -- row's +0x34 says whether the catalogue has it (for sale, or not for sale), +0x70 its kind; both are names' CRC32.
+    -- Of those the catalogue hasn't, only nature's kinds below: the rest are the game's own stand-ins
+    local FILL, FLAG_GET, OFFERED, OFFERED_SIZE = 0x3444280, 0x264bce0, 0x1069a0, 0x754
+    local ITEMS_GOT, ITEM_ROW, ITEM_IDS = 0x4ac0428, 548, 15000
+    local ROW_CATALOGUE, ROW_KIND, ROW_ID = 0x34, 0x70, 0x118
+    local function crc32(s)
+        local c = 0xffffffff
+        for i = 1, #s do
+            c = bit32.bxor(c, string.byte(s, i))
+            for _ = 1, 8 do
+                c = bit32.bxor(bit32.rshift(c, 1), if bit32.btest(c, 1) then 0xedb88320 else 0)
+            end
+        end
+        return bit32.bnot(c)
+    end
+    local CATALOGUE = { [crc32("Sale")] = true, [crc32("NotForSale")] = true }
+    local NATURE = {}
+    for _, kind in { "Flower", "FlowerBud", "FlowerSeed", "Tree", "Bush", "BushSeedling", "VegeTree", "VegeSeedling",
+        "Vegetable", "Fruit", "Turnip", "Mushroom", "Fish", "Insect", "DiveFish", "ShellDrift", "CraftMaterial", "Ore",
+        "StarPiece", "Feather" } do
+        NATURE[crc32(kind)] = true
+    end
+    local everyItem = nil -- the bits, a word each 32 items, and how many are on
+    local function allItems()
+        if everyItem then
+            return everyItem
+        end
+        local items = ptr(ptr(game.base + ITEMS_GOT))
+        local rows = if items ~= 0 then ptr(items + 0x1e0) else 0
+        if rows == 0 then
+            return nil
+        end
+        local first, count = mem.read("u16", items + 0x1f8), mem.read("u32", items + 0x1d8)
+        local words, n, checked = {}, 0, false
+        for i = 0, math.min(count, ITEM_IDS - first) - 1 do
+            local row, id = ptr(rows + i * 8), first + i
+            if row ~= 0 then
+                if not checked then -- (a row's first word: how far back its table's head is; +4 there a row's size)
+                    checked = true
+                    local back = mem.read("u32", row)
+                    local size = if back ~= 0 then mem.read("u32", row - back + 4) else 0
+                    if size ~= ITEM_ROW then
+                        print(`island editor: the item table isn't as thought (rows of {size})`)
+                        return nil
+                    end
+                end
+                if mem.read("u16", row + ROW_ID) == id
+                    and (CATALOGUE[mem.read("u32", row + ROW_CATALOGUE)] or NATURE[mem.read("u32", row + ROW_KIND)]) then
+                    local w = id // 32
+                    words[w] = bit32.bor(words[w] or 0, bit32.lshift(1, id % 32))
+                    n += 1
+                end
+            end
+        end
+        if n > 0 then
+            everyItem = { words = words, n = n }
+        end
+        return everyItem
+    end
+
+    -- Its tabs outdoors ([main+566cb44], 9 numbers, set as the game starts) have none for rugs (7) and one for what a
+    -- Happy Home Paradise client asked for (0x77): on the island that one is the rugs'. What can't stand outdoors is
+    -- left out by 0x3451b90 (the item; true: it stays): rugs stay in, found as their tab finds them (0x3317bf4)
+    local OUTDOOR_TABS, TAB_ORDER, TAB_RUGS, STANDS_OUTDOORS, IS_RUG = 0x566cb44, 0x77, 7, 0x3451b90, 0x3317bf4
+    local filling, inFill, rugs = 0, false, 0
+    local function rugTab(on)
+        local at = game.base + OUTDOOR_TABS
+        local is, want = mem.read("u32", at), if on then TAB_RUGS else TAB_ORDER
+        if is ~= want and (is == TAB_ORDER or is == TAB_RUGS) then
+            mem.write("u32", at, want)
+        end
+    end
+    game.hook(game.base + STANDS_OUTDOORS, "b(p)", function(original, item)
+        if original(item) then
+            return true
+        end
+        if item ~= 0 and (inFill or editorMap()) and game.call(game.base + IS_RUG, "b(pp)", 0, item) then
+            rugs += 1
+            return true
+        end
+        return false
+    end)
+    game.hook(game.base + FILL, "l(plll)", function(original, page, ...)
+        inFill = page ~= 0 and editorMap()
+        filling, rugs = if inFill then page else 0, 0
+        rugTab(inFill)
+        local ok, r = pcall(original, page, ...)
+        if inFill then
+            print(`island editor: item list, {rugs} rugs in it`)
+        end
+        filling, inFill = 0, false
+        if not ok then
+            error(r, 0)
+        end
+        return r
+    end)
+    game.hook(game.base + FLAG_GET, "u(pp)", function(original, who, key)
+        if filling ~= 0 and who == filling + 0x1f8 then
+            local page = filling
+            filling = 0
+            local all = allItems()
+            for w, bits in if all then all.words else {} do
+                local at = page + OFFERED + w * 4
+                if w * 4 < OFFERED_SIZE then
+                    mem.write("u32", at, bit32.bor(mem.read("u32", at), bits))
+                end
+            end
+            print(`island editor: item list, player {mem.read("u8", who)}, mode {mem.read("u32", page + 0x23c)}: {if all then all.n else "no"} items offered`)
+        end
+        return original(who, key)
+    end)
     game.hook(game.base + 0x13e44ac, "b()", function(original) return editorMap() or original() end)
     game.hook(game.base + 0x32fa3b0, "b()", function(original) return editorMap() or original() end)
 
@@ -893,12 +1197,12 @@ return function(state)
             warpArmed = true
         end
         if (opening or cursorToPlayer or not live(layout)) and player ~= 0 then
-            local p = readVec(player + PLAYER_POS)
+            local p = readVec(player + PLAYER_POS) - vector.create(0, ed.flightHigh(player), 0) -- (not up with them)
             eyeHeight, eyeAt = p.y, os.clock() -- (goes on from there)
             return p
         end
         if not live(layout) then
-            return original()
+            return original() - vector.create(0, if player ~= 0 then ed.flightHigh(player) else 0, 0)
         end
         local c = readVec(layout + CURSOR)
         if closing then
@@ -993,6 +1297,9 @@ return function(state)
                 mem.write("u8", request, if index < 8 then index else 0xff)
                 opening = true
                 game.call(game.base + UI_REQUEST, "v(pupu)", mgr, EXTERIOR_EDIT, request, 0)
+                if ed.flyUp then
+                    ed.flyUp(p) -- they go up and vanish (others.luau)
+                end
                 print("island editor: opened")
             else
                 print("island editor: only on your island, with the switch on")
@@ -1019,14 +1326,27 @@ return function(state)
         end
     end)
 
+    require("./motion")(ed)
     require("./buildings")(ed)
     require("./structures")(ed)
     require("./homemenu")(ed)
     require("./editterra")(ed)
     require("./camera")(state, ed)
+    require("./swing")(ed)
     require("./villagers")(ed)
+    require("./sounds")(ed)
+    ed.shares = state.shares
+    require("./sync")(ed)
     require("./others")(ed)
     local mouseOption = require("./mouse")(state, ed)
+    require("./items")(ed)
+    require("./itemmenu")(ed)
+    require("./scroll")(ed)
+    require("./presents")(ed)
+    require("./builds")(ed)
+    require("./squares")(ed)
+    require("./points")(ed)
+    require("./hands")(ed)
 
     local function open() -- what the app does (also for tests)
         pending = true

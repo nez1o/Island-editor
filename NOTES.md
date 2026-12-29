@@ -370,3 +370,16 @@ Trampolines on the cliff/river tool state exec/exit handlers (`0x229dcd8`, `0x22
   0x21e6a44 -> 0x11ee530 -> 0x120aec8 -> 0x120b5cc -> tile write 0x120a628. The check before it is 0x21e37a0
   (called from 0x2387a58). A stat counter (save +0x979104) is bumped via 0x2208be0. Next: drive 0x21e37a0 +
   0x1293458 from the island editor cursor.
+
+#### 2026-12-28 (v1.3, the Luau mod): editing with others, private build only
+
+`main.luau`'s `state.shares` is true only in the author's private build. In the public build `ed.together()` (sync.luau)
+is always false, so nothing is sent, and what arrives is dropped (`hearAll`). The parts, each explained in its own file:
+
+- `sync.luau`: our messages ride on the game's furniture request, at an empty cell in the sea; up to 5 on their way.
+- `motion.luau`: what is carried elsewhere is played back evenly from its timed places.
+- `items.luau`, `presents.luau`, `builds.luau`, `cliffs.luau`, `editterra.luau`, `villagers.luau`: furniture, things on
+  the ground, buildings and bridges, land, villagers and players.
+- `points.luau`, `squares.luau`, `hands.luau`, `sounds.luau`: what others point at, in their color, with their face and
+  the editor's sounds. `swing.luau`: a held player dangles from the hand.
+- For everyone: `itemmenu.luau`, `scroll.luau` (the mouse in the item list) and the flight in `others.luau`.

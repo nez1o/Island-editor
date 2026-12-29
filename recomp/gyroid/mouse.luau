@@ -2,7 +2,7 @@
 -- game.captureMouse()). The left button is A: a click picks up and puts down, or hold and drag. Held on empty ground it is
 -- R, the game's own way to select several items: a box from where it went down, all in it picked up as it is let go, put
 -- down with a click (not buildings, bridges or villagers: the game looks for those there, 0x13cb84c, only in Happy Home
--- Paradise). The right button takes away while terraforming (Y), else opens the camera and cursor panel. The left stick
+-- Paradise). The right button takes away while terraforming (Y), closes the item list (B), else opens the camera and cursor panel. The left stick
 -- takes the cursor back until the mouse moves again.
 -- The game's hand is the pointer: the PC's is hidden and held, and only how far the mouse moves is used. So nothing is
 -- lost to putting a pointer back, and coming back to the window moves nothing. The cursor is moved so that the hand
@@ -16,7 +16,7 @@ return function(state, ed)
     local LAYER_RENDERER, PROJECTION_VT = 0x59e9268, 0x4a65608 -- agl::lyr::Renderer::sInstance; PerspectiveProjection
     local WORLD_CURVE_OWNER = 0x5131900 -- [[+]+0x78]: the world's bend (+0x38 offset, +0x3c blend, +0x40 angle)
     local CURSOR = 0xa3c
-    local A, Y, R = 0x1, 0x8, 0x80
+    local A, B, Y, R = 0x1, 0x2, 0x8, 0x80
     local R3 = 0x20 -- the right stick pressed in: opens and closes the camera and cursor panel (camera.luau)
     local STICK_TAKES = 0.2 -- the left stick pushed past this takes the cursor back
     -- Dragging: the editor's input fill (0x13f6c90, from its update; Horizons' acnh/edit_mouse.cpp) sets its actions'
@@ -89,13 +89,37 @@ return function(state, ed)
         return y * (1 - b) + b * (r / cs - r0), b * ((a / (angle * 0.017453292)) * 160 - offset) + (1 - b) * z
     end
 
-    -- the bent world's y, z of a point of the flat one: uncurve undone (a few steps; it moves points by little)
+    -- the bent world's y, z of a point of the flat one: uncurve undone. Bent all the way (the view while playing, 1) it
+    -- is a turn around the roll's middle; between that and flat (the editor's view, 0), from there by Newton's steps
     local function curve(fy, fz)
-        local y, z = fy, fz
-        for _ = 1, 6 do
+        local owner = ptr(game.base + WORLD_CURVE_OWNER)
+        local c = if owner ~= 0 then ptr(owner + 0x78) else 0
+        if c == 0 then
+            return fy, fz
+        end
+        local offset, b, angle = f32(c + 0x38), f32(c + 0x3c), f32(c + 0x40)
+        if b == 0 or angle == 0 then
+            return fy, fz
+        end
+        local r0 = 57600 / (angle * 6.2831855)
+        local a = math.clamp((fz + offset) / 160 * angle * 0.017453292, -1.5, 1.5) -- (on this side of the roll)
+        local y, z = (r0 + fy) * math.cos(a) - r0, (r0 + fy) * math.sin(a)
+        if b == 1 then
+            return y, z
+        end
+        y, z = fy + (y - fy) * b, fz + (z - fz) * b
+        for _ = 1, 8 do
             local uy, uz = uncurve(y, z)
-            y += fy - uy
-            z += fz - uz
+            local yy, yz = uncurve(y + 0.01, z)
+            local zy, zz = uncurve(y, z + 0.01)
+            local p, q, r, s = (yy - uy) * 100, (zy - uy) * 100, (yz - uz) * 100, (zz - uz) * 100
+            local det = p * s - q * r
+            if not (math.abs(det) > 1e-6) then
+                break
+            end
+            local ey, ez = fy - uy, fz - uz
+            y += (s * ey - q * ez) / det
+            z += (p * ez - r * ey) / det
         end
         return y, z
     end
@@ -117,6 +141,15 @@ return function(state, ed)
         local nx = row(0) / depth / (tanHalf * aspect) - 2 * f32(proj + 0xb4)
         local ny = row(1) / depth / tanHalf - 2 * f32(proj + 0xb8)
         return 640 + nx * halfRows * aspect, 360 - ny * halfRows
+    end
+
+    -- for a picture over something in the world (hands.luau): as screenOf, from the camera there is
+    function ed.screenOf(x, y, z)
+        local cam, proj = cameraAndProjection()
+        if cam == 0 then
+            return nil
+        end
+        return screenOf(cam, proj, x, y, z)
     end
 
     -- how far on the ground is (dx, dy) on the screen, from a point of the ground: along x and z, or nil
@@ -165,8 +198,10 @@ return function(state, ed)
     local lastState = 0
 
     -- (the button held through one of the game's own moments, as it picks up: still the mouse's)
+    -- (not with one of the game's menus over the editor, the item list: there the PC's own pointer shows and points,
+    -- clicks and scrolls as in all of the game's menus)
     local function driving()
-        return enabled() and ed.layout() ~= 0 and ed.map() and not ed.menuOpen and not ed.cameraOpen
+        return enabled() and ed.layout() ~= 0 and ed.map() and not ed.menuOpen and not ed.cameraOpen and not ed.menuOver()
             and (os.clock() - movedAt < GONE or ed.cursorMode() or leftDown and os.clock() - movedAt < 1)
     end
 
@@ -196,7 +231,7 @@ return function(state, ed)
         if not right then
             rightAs = 0
         elseif rightAs == 0 then
-            rightAs = if mine and ed.tfMode then Y else R3
+            rightAs = if ed.menuOver() then B elseif mine and ed.tfMode then Y else R3
         end
         if not dx then -- (also before the window has the mouse, and without the focus)
             letGo()

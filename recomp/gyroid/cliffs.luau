@@ -44,10 +44,51 @@ return function(state)
         return mode == 0 or mem.read("u32", mode + 0x38) ~= HHP_PLAY_MODE
     end
 
+    local function liveTerrain() -- the land as it is shown
+        local land = ptr(ptr(game.base + FIELD_LAND_GOT))
+        local mid = ptr(if land ~= 0 then land + 0x1f8 else 0)
+        return ptr(if mid ~= 0 then mid + 0xa8 else 0)
+    end
+
+    -- A visitor's console has no save of the island: its tiles are those of the land shown (as 0x120a960 reads them:
+    -- the terrain's +0x38 gives the store: its virtuals +0x18 how many x, +0x20 z, +0x28 where a tile is from its +8)
+    local visited = nil -- { terrain, tiles }
+    local toldStore = false
+    local function visitedTiles()
+        local terrain = liveTerrain()
+        if terrain == 0 then
+            return nil
+        end
+        local store = terrain + 0x38
+        local vt = ptr(store)
+        store = if vt ~= 0 then game.call(ptr(vt), "l(p)", store) else 0
+        vt = if type(store) == "number" and store ~= 0 then ptr(store) else 0
+        if vt == 0 then
+            return nil
+        end
+        local base = ptr(store + 8)
+        if visited and visited[1] == terrain and visited[2] == base then
+            return visited[3]
+        end
+        local function at(x, z) return game.call(ptr(vt + 0x28), "l(puu)", store, x, z) end
+        local w, h, first = game.call(ptr(vt + 0x18), "u(p)", store), game.call(ptr(vt + 0x20), "u(p)", store), at(0, 0)
+        local fits = base ~= 0 and w == W and h == H and at(0, 1) - first == TILE and at(1, 0) - first == H * TILE
+            and mem.read("s32", terrain + 0x18) == 16 and mem.read("s32", terrain + 0x1c) == 16
+        if not fits then
+            if not toldStore then
+                toldStore = true
+                print(`cliffs: a visitor's land isn't laid out as thought: {w} x {h}, {at(0, 1) - first}, {at(1, 0) - first}, from {mem.read("s32", terrain + 0x18)}, {mem.read("s32", terrain + 0x1c)}`)
+            end
+            return nil
+        end
+        visited = { terrain, base, base + first }
+        return base + first
+    end
+
     local function terrainTiles()
         local d = ptr(game.base + SAVE_ROOT)
         if d == 0 or bit32.band(mem.read("u8", d + 0x453), 1) ~= 0 then
-            return nil
+            return if editorMapStage() then visitedTiles() else nil
         end
         local p3 = ptr(d + 0x10)
         local x = ptr(p3)
@@ -155,14 +196,169 @@ return function(state)
         return r % 2
     end
 
-    -- Next frame: build the 3 x 3 block and run the game's terrain update on it
-    local function stack(t, gx, gz, delta)
-        local land = ptr(ptr(game.base + FIELD_LAND_GOT))
-        local mid = ptr(if land ~= 0 then land + 0x1f8 else 0)
-        local terrain = ptr(if mid ~= 0 then mid + 0xa8 else 0)
+    -- The game's terrain update on a 3 x 3 block, on this console: at once, or with the cliff's rise (animated)
+    local function update(b, lowers, animated)
+        local terrain = liveTerrain()
         if terrain == 0 then
             return
         end
+        mem.write("u64", args + 0, terrain)
+        mem.write("u64", args + 8, terrain + 0x778)
+        mem.write("u64", args + 16, mem.read("u64", terrain + 0x58))
+        mem.write("u64", args + 24, b)
+        mem.write("u32", args + 32, 1)
+        mem.write("u8", args + 36, if animated then 1 else 0)
+        mem.write("u8", args + 37, if lowers then 1 else 0)
+        local r = game.call(game.base + APPLY, "l(lp)", 1, args)
+        for _, step in { MODELS, REFRESH, COLLISION } do
+            if low(r) ~= 1 then
+                break
+            end
+            r = game.call(game.base + step, "l(lp)", r, args)
+        end
+    end
+
+    -- Land changed for everyone on the island: done here, then the finished block goes to the others (sync.luau), who
+    -- do the same with it. A tile goes as 6 of its 14 bytes: the land piece, the path piece, and their ways round,
+    -- variations and level packed in two
+    local LAND_MESSAGE, PACKED = 1, 6
+    local BLOCK_SIZE = 12 + 9 * TILE + 2
+    local again = {} -- { block, lowers, times }: water is put three times, a frame apart, as the water tool does
+    local spare = {} -- blocks to use again
+    local packed = mem.alloc(9 * PACKED)
+    local function newBlock()
+        return table.remove(spare) or mem.alloc(BLOCK_SIZE)
+    end
+    local function putAgain(w)
+        state.tfApplying = true
+        local ok, problem = pcall(update, w[1], w[2], false)
+        state.tfApplying = false
+        w[3] -= 1
+        if not ok then
+            print(`cliffs: water: {problem}`)
+        end
+    end
+    local function finishAgain() -- before another change: what is left of the last one would undo it
+        for _, w in again do
+            while w[3] > 0 do
+                putAgain(w)
+            end
+            table.insert(spare, w[1])
+        end
+        table.clear(again)
+    end
+    local function pack(from, to)
+        for k = 0, 8 do
+            local o, p = from + 12 + k * TILE, to + k * PACKED
+            mem.write("u16", p, mem.read("u16", o))
+            mem.write("u16", p + 2, mem.read("u16", o + 6))
+            mem.write("u8", p + 4, mem.read("u8", o + 4) % 4 + mem.read("u8", o + ELEV) % 8 * 4 + mem.read("u16", o + 2) % 8 * 32)
+            mem.write("u8", p + 5, mem.read("u8", o + 10) % 4 + mem.read("u16", o + 8) % 64 * 4)
+        end
+    end
+    local function unpack(from, to)
+        for k = 0, 8 do
+            local p, o = from + k * PACKED, to + 12 + k * TILE
+            local a, r = mem.read("u8", p + 4), mem.read("u8", p + 5)
+            mem.write("u16", o, mem.read("u16", p))
+            mem.write("u16", o + 2, a // 32)
+            mem.write("u16", o + 4, a % 4)
+            mem.write("u16", o + 6, mem.read("u16", p + 2))
+            mem.write("u16", o + 8, r // 4)
+            mem.write("u16", o + 10, r % 4)
+            mem.write("u16", o + 12, a // 4 % 8)
+        end
+    end
+
+    local function put(b, lowers, water)
+        local fast = state.tfApplying
+        finishAgain()
+        state.tfApplying = fast or water
+        update(b, lowers, not state.tfApplying)
+        state.tfApplying = fast
+        if water then
+            local w = newBlock()
+            mem.copy(w, b, BLOCK_SIZE)
+            table.insert(again, { w, lowers, 2 })
+        end
+    end
+
+    -- the player's own sounds of the tool, for the others: which one goes along with the land
+    local SOUNDS = { "CliffMake", "CliffBreak", "RiverDigOut", "RiverBury", "WaterFallMake", "WaterFallBury" }
+    function state.landPut(b, lowers, water, sound) -- (sound: one of SOUNDS)
+        sound = table.find(SOUNDS, sound or "") or 0
+        put(b, lowers, water)
+        local ed = state.ed
+        if not (ed and ed.together and ed.together()) then
+            return
+        end
+        pack(b, packed) -- (now, as it was put, with what APPLY's hook set; it is sent when its turn comes)
+        local bytes = {}
+        for k = 0, 9 * PACKED - 1 do
+            bytes[k + 1] = mem.read("u8", packed + k)
+        end
+        local x, z, mask = mem.read("s16", b), mem.read("s16", b + 2), mem.read("u8", b + WRITE_MASK)
+        ed.tell(LAND_MESSAGE, function(at)
+            mem.write("s16", at, x)
+            mem.write("s16", at + 2, z)
+            mem.write("u8", at + 4, mask)
+            mem.write("u8", at + 5, (if lowers then 1 else 0) + (if water then 2 else 0) + sound * 0x10)
+            for k, v in bytes do
+                mem.write("u8", at + 5 + k, v)
+            end
+        end)
+    end
+
+    local function hearLand(from, at)
+        if not editorMapStage() then
+            return
+        end
+        local x, z, how = mem.read("s16", at), mem.read("s16", at + 2), mem.read("u8", at + 5)
+        if x < 17 or z < 17 or x > W + 14 or z > H + 14 then
+            return
+        end
+        local b = newBlock()
+        for i, v in { x, z, x - 1, z - 1, x + 1, z + 1 } do
+            mem.write("s16", b + (i - 1) * 2, v)
+        end
+        unpack(at + 6, b)
+        mem.write("u8", b + WRITE_MASK, mem.read("u8", at + 4))
+        mem.write("u8", b + WRITE_MASK + 1, 0)
+        state.tfApplying = true
+        local ok, problem = pcall(put, b, bit32.btest(how, 1), bit32.btest(how, 2))
+        state.tfApplying = false
+        table.insert(spare, b)
+        if ok and state.ed and state.ed.dust then
+            local wx, wz = x * 10 + 5, z * 10 + 5
+            local at = vector.create(wx, state.ed.groundAt(wx, wz), wz)
+            state.ed.dust(at)
+            local sound = SOUNDS[how // 0x10]
+            if sound then
+                state.ed.soundAt(sound, at)
+            end
+        end
+        print(`cliffs: player {from} changed the land at ({x * 10 + 5}, {z * 10 + 5}){if ok then "" else `: {problem}`}`)
+    end
+
+    function state.landTiles() -- the island's tiles, on a visitor's console too
+        return terrainTiles()
+    end
+    function state.dryLand(model) -- land or a cliff's piece, not water nor beach
+        return CLIFF_MODELS[model] == true
+    end
+    function state.someoneAt(x, z) -- another player stands on this tile
+        for _, actor in acnh.actors("PlayerActor") do
+            local at = actor._address
+            if not actor:isLocal() and math.floor(mem.read("f32", at + PLAYER_POS) / 10) == x
+                and math.floor(mem.read("f32", at + PLAYER_POS + 8) / 10) == z then
+                return true
+            end
+        end
+        return false
+    end
+
+    -- Next frame: build the 3 x 3 block and run the game's terrain update on it
+    local function stack(t, gx, gz, delta)
         local function tile(x, z) return t + (x * H + z) * TILE end
         local newElev = mem.read("u8", tile(gx, gz) + ELEV) + delta
         local function elev(x, z)
@@ -223,20 +419,7 @@ return function(state)
         end
         mem.write("u8", block + WRITE_MASK, write)
         mem.write("u8", block + WRITE_MASK + 1, 0)
-        mem.write("u64", args + 0, terrain)
-        mem.write("u64", args + 8, terrain + 0x778)
-        mem.write("u64", args + 16, mem.read("u64", terrain + 0x58))
-        mem.write("u64", args + 24, block)
-        mem.write("u32", args + 32, 1)
-        mem.write("u8", args + 36, 1)
-        mem.write("u8", args + 37, if delta < 0 then 1 else 0)
-        local r = game.call(game.base + APPLY, "l(lp)", 1, args)
-        for _, step in { MODELS, REFRESH, COLLISION } do
-            if low(r) ~= 1 then
-                break
-            end
-            r = game.call(game.base + step, "l(lp)", r, args)
-        end
+        state.landPut(block, delta < 0, false, if delta < 0 then "CliffBreak" else "CliffMake")
         print(`stacked cliffs: tile ({gx},{gz}) {if delta > 0 then "raised" else "lowered"} to level {newElev}`)
     end
 
@@ -466,6 +649,17 @@ return function(state)
 
     game.onFrame(function()
         frame += 1
+        if state.ed and state.ed.hear and not state.ed.hear[LAND_MESSAGE] then
+            state.ed.hear[LAND_MESSAGE] = hearLand
+        end
+        for i = #again, 1, -1 do
+            local w = again[i]
+            putAgain(w)
+            if w[3] == 0 then
+                table.insert(spare, w[1])
+                table.remove(again, i)
+            end
+        end
         wallsTick()
         if not pending then
             return

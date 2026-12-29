@@ -26,6 +26,7 @@ return function(ed)
     local MAX_PARTS, LIFT = 16, 5 -- a held building is 5 up, as Happy Home Paradise holds its house
     local BRIDGE, INCLINE = 26, 27
     local BRIDGE_REACH, INCLINE_REACH, BUILDING_REACH = 28, 18, 30 -- hovered within this of their middle
+    local FARTHEST = 30 -- (the most of them)
 
     -- Bridge looks [material][shape]: log, suspension, stone, wooden, brick, iron, zen, red zen x 3 / 4 / 5 long and the
     -- diagonal 2.5 / 3.0 / 3.5
@@ -126,13 +127,15 @@ return function(ed)
 
     local function nearest(x, z, reachOf)
         local best, body = math.huge, 0
-        for _, a in ed.bodies() do
-            local reach = reachOf(a)
-            if reach > 0 then
-                local p = readVec(a + POS)
-                local d = (p.x - x) ^ 2 + (p.z - z) ^ 2
-                if d < reach * reach and d < best then
-                    best, body = d, a
+        for _, a in ed.bodies() do -- (asked every frame of the editor: the far ones are out at the first look)
+            local dx = mem.read("f32", a + POS) - x
+            if math.abs(dx) < FARTHEST then
+                local d = dx ^ 2 + (mem.read("f32", a + POS + 8) - z) ^ 2
+                if d < best and d < FARTHEST * FARTHEST then
+                    local reach = reachOf(a)
+                    if d < reach * reach then
+                        best, body = d, a
+                    end
                 end
             end
         end
@@ -159,9 +162,10 @@ return function(ed)
     -- the building of a cell's middle: the house or shop whose box holds it, else the bridge or incline near it
     function ed.buildingAt(x, z)
         for _, a in ed.bodies() do
-            if ed.structureOf(a) == 0 then
-                local p = readVec(a + POS)
-                if x >= p.x - 20 and x < p.x + 20 and z >= p.z - 25 and z < p.z + 25 then
+            local px = mem.read("f32", a + POS)
+            if x >= px - 20 and x < px + 20 then
+                local pz = mem.read("f32", a + POS + 8)
+                if z >= pz - 25 and z < pz + 25 and ed.structureOf(a) == 0 then
                     return a
                 end
             end
@@ -708,6 +712,42 @@ return function(ed)
         return c + 0x68
     end
 
+    -- for buildings other players hold (builds.luau): a building's actors, and moving them
+    function ed.buildingParts(body)
+        local parts, b = {}, readVec(body + POS)
+        if ed.structureOf(body) ~= 0 then -- a bridge or incline is its body alone
+            return { { body, POS, ed.handle(body) } }
+        end
+        ed.actors(function(a)
+            local vt = ed.vt(a)
+            local off = PARTS[vt]
+            if off and #parts < MAX_PARTS then
+                local p = readVec(a + (if vt == SIGN_VT then 0x160 else off))
+                if math.abs(p.x - b.x) <= 8 and math.abs(p.z - b.z) <= 8 then
+                    table.insert(parts, { a, off, ed.handle(a) })
+                end
+            end
+            return false
+        end)
+        return parts
+    end
+    function ed.shiftParts(parts, d)
+        shift({ parts = parts }, d.x, d.z, d.y)
+    end
+    -- the one held here: its record, its body, where it was picked up; nil when none is
+    function ed.heldBuilding()
+        local c = heldComp
+        if not c or c == vc or not held(c) then
+            return nil
+        end
+        local body = bodyOf(c)
+        local idx = if body then mem.read("u32", body + RECORD_INDEX) else 47
+        if not body or idx >= 47 or not info[c].start or ed.borrowed and ed.borrowed(body) then
+            return nil
+        end
+        return idx, body, info[c].start
+    end
+
     local function grab(c) -- 0x58: the building's actors around the body
         local body = bodyOf(c) or 0
         if mem.read("s32", c + 0x10) == 1 or body == 0 then
@@ -718,22 +758,8 @@ return function(ed)
         end
         local i = info[c]
         local b = readVec(body + POS)
-        i.parts = {}
-        if ed.structureOf(body) ~= 0 then -- a bridge or incline is its body alone
-            table.insert(i.parts, { body, POS, ed.handle(body) })
-        else
-            ed.actors(function(a)
-                local vt = ed.vt(a)
-                local off = PARTS[vt]
-                if off and #i.parts < MAX_PARTS then
-                    local p = readVec(a + (if vt == SIGN_VT then 0x160 else off))
-                    if math.abs(p.x - b.x) <= 8 and math.abs(p.z - b.z) <= 8 then
-                        table.insert(i.parts, { a, off, ed.handle(a) })
-                    end
-                end
-                return false
-            end)
-        end
+        i.parts = ed.buildingParts(body)
+        i.start = b
         i.startX, i.startZ, i.dx, i.dz = b.x, b.z, 0, 0
         i.fromX, i.fromZ = nil, nil -- the first drag's place: moves are counted from it
         mem.write("s32", c + 0x14, 1)
@@ -1323,19 +1349,27 @@ return function(ed)
     -- The game builds houses and shops at the cliff level's height: on the beach they hung in the air. Every 20 frames
     -- one whose middle is above the ground (by 0.3 to 20) is put on it, with its parts (bridges, inclines and a held
     -- one are left alone)
-    local snapFrame = 0
+    local snapFrame, toSnap = 0, {} -- (their handles)
     local function snapToGround()
         snapFrame += 1
-        if snapFrame < 20 then
+        local quick = ed.building() -- (else one at a time: nothing but the land under them changes then)
+        if quick and snapFrame >= 20 or snapFrame > math.max(#toSnap, 20) then
+            snapFrame = 0
+            table.clear(toSnap)
+            if ed.map() then
+                for _, a in ed.bodies() do
+                    table.insert(toSnap, ed.handle(a))
+                end
+            end
             return
         end
-        snapFrame = 0
-        if not ed.map() then
+        if snapFrame > #toSnap or not ed.map() then
             return
         end
         local snaps = {}
-        for _, a in ed.bodies() do
-            if ed.structureOf(a) == 0 and not ed.grabbed(a) then
+        for k = snapFrame, if quick then #toSnap else snapFrame, 19 do -- (all at once was felt on a Switch)
+            local a = ed.actorOf(toSnap[k])
+            if a ~= 0 and ed.structureOf(a) == 0 and not ed.grabbed(a) then
                 local p = readVec(a + POS)
                 local dy = ed.groundAt(p.x, p.z) - p.y
                 if dy <= -0.3 and dy >= -20 then

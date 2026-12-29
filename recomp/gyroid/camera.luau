@@ -1,7 +1,7 @@
 -- The island editor's camera, with a panel of its own inside the editor: press the right stick in to open it, and B
 -- or the right stick again to close it. Up / down picks a row, left / right changes it, A turns the style or resets.
---   Zoom     40 to 200%: the camera's distance over this. The right stick pushed up / down zooms too, any time in the
---            editor (the game does nothing with it there).
+--   Zoom     40 to 200%: the camera's distance over this. On a PC the right stick pushed up / down zooms too, any time
+--            in the editor (the game does nothing with it there); on the Switch only the panel does.
 --   Angle    10 to 85 degrees, or top-down: how steeply it looks down (the game's is 50; past 90 it turns over).
 --   Turning  Smooth: the game's own, the right stick held left / right (about 120 degrees a second, kept where it is
 --            left). Snap 90 / Snap 45: each push turns it a quarter / an eighth, eased; held, again after 0.6 s, then
@@ -36,6 +36,7 @@ local MOVING = 0.25 -- the left stick pushed over this: the cursor moves (else t
 local R3, A, B = 0x20, 0x1, 0x2
 local UP, DOWN, LEFT, RIGHT = 0x22000, 0x88000, 0x11000, 0x44000 -- the D-pad's or the left stick's
 local NAV_FIRST, NAV_REPEAT = 0.35, 0.09
+local STICK_ZOOMS = game.captureMouse ~= nil -- (only the PC versions give mods the mouse)
 local HINT_AFTER = 1.5 -- seconds into the first editor of a session: the pill that says how to open the panel
 local TITLE = "Camera & cursor"
 local HINT = if game.captureMouse then "Press the right stick or right click for camera and cursor options"
@@ -414,9 +415,9 @@ return function(state, ed)
             closePanel()
         end
 
-        -- the right stick up / down zooms: up closer
+        -- the right stick up / down zooms on a PC: up closer
         local y, x = ed.zoomStick() / 32767, ed.turnStick() / 32767
-        if math.abs(y) > DEAD and math.abs(y) > math.abs(x) and not ed.spawnBusy() then
+        if STICK_ZOOMS and math.abs(y) > DEAD and math.abs(y) > math.abs(x) and not ed.spawnBusy() then
             zoom = math.clamp(zoom * ZOOM_RATE ^ (y * dt), ZOOM_MIN, ZOOM_MAX)
             zoomMoved = true
         elseif zoomMoved then
