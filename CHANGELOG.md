@@ -2,7 +2,9 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
-## Unreleased
+## 1.4 (2026-12-29)
+
+Download: [Island Editor v1.4](https://github.com/nez1o/Island-editor/releases/tag/v1.4), one file for each platform.
 
 Your island as it was:
 - Furniture on top of other furniture is no longer taken away when the island loads. Before, only what stood on the

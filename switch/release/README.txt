@@ -1,4 +1,4 @@
-Gyroid (Lua) for the Switch - v1.3
+Gyroid (Lua) for the Switch - v1.4
 Animal Crossing: New Horizons 3.0.3 only.
 
 Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a
@@ -17,6 +17,21 @@ EMULATORS (EDEN, RYUJINX)
 1. Copy the "Gyroid Lua" folder into the game's mod folder
    (Eden: right-click the game > Open Mod Data Location).
 2. Turn Island Editor's mod off.
+
+NEW IN v1.4
+(Played on a real Switch, in the author's own build of the same code. Not yet
+tested with a second console.)
+- Your island as it was: furniture on top of other furniture, and about 30
+  items the game doesn't allow, are no longer taken away when the island loads.
+  What the game already took isn't brought back: use the save from before it.
+- What reaches over the edge of what it stands on is shown.
+- Island editor: furniture goes on top of any other furniture (two layers). It
+  turns with things on top of it.
+- Island editor: L goes from the lower item to the one on top and back.
+- Island editor: furniture from the item list appears at the cursor.
+- Island editor: the item list's "Other" tab has what the catalogue leaves out,
+  wall furniture and posters too. They stand on the ground outdoors.
+- Furniture with things on top of it can be pushed and pulled, wall items too.
 
 NEW IN v1.3
 - Island editor: the item list (D-pad right) offers all of the catalogue that
