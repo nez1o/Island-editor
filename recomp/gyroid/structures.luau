@@ -4,6 +4,7 @@
 -- of A turns it too). Walkable shapes are rebuilt once the editor has closed (its play mode builds none), and what the
 -- editor's closing restore puts back is changed again. Record: u16 type (26 bridge, 27 incline), x, z (5-unit cells),
 -- rotation (quarter turns), look id.
+local acnh = require("@acnh")
 local screen = require("@acnh/screen")
 
 return function(ed)
@@ -507,6 +508,29 @@ return function(ed)
     local FTR_MGR_VT, FTR_OUTDOOR_VT, CHILDREN, RESCAN = 0x48a5888, 0x48a5ce0, 0xa8, 0x280
     local rescanDue, rescanWait = false, 0
 
+    local function outdoorFurniture(f) -- each outdoor furniture manager; without f: the first
+        local first = nil
+        ed.actors(function(a)
+            if ed.vt(a) == FTR_MGR_VT then
+                local list = a + CHILDREN
+                local offset = mem.read("s32", list + 0x14)
+                local node, n = ptr(list + 8), 0
+                while node ~= 0 and node ~= list and n < 64 do
+                    local child = node - offset
+                    if ed.vt(child) == FTR_OUTDOOR_VT then
+                        first = first or child
+                        if f then
+                            f(child)
+                        end
+                    end
+                    node, n = ptr(node + 8), n + 1
+                end
+            end
+            return first ~= nil and not f
+        end)
+        return first
+    end
+
     local function rescanFurniture()
         if ed.layout() ~= 0 then -- editing: once it closes
             rescanDue, rescanWait = ed.map(), 0
@@ -520,25 +544,290 @@ return function(ed)
             return
         end
         local asked = 0
-        ed.actors(function(a)
-            if ed.vt(a) == FTR_MGR_VT then
-                local list = a + CHILDREN
-                local offset = mem.read("s32", list + 0x14)
-                local node, n = ptr(list + 8), 0
-                while node ~= 0 and node ~= list and n < 64 do
-                    local child = node - offset
-                    if ed.vt(child) == FTR_OUTDOOR_VT then
-                        mem.write("u8", child + RESCAN, 1)
-                        mem.write("u8", child + RESCAN + 1, 1)
-                        asked += 1
-                    end
-                    node, n = ptr(node + 8), n + 1
-                end
-            end
-            return false
+        outdoorFurniture(function(child)
+            mem.write("u8", child + RESCAN, 1)
+            mem.write("u8", child + RESCAN + 1, 1)
+            asked += 1
         end)
         print(`island editor: furniture looked at again ({asked})`)
         rescanDue, rescanWait = false, 0
+    end
+
+    -- ---- what stands on something, but reaches over its edge --------------------------------------------------------
+    -- The outdoor furniture manager (0x13a3d60) builds what is on top of an item only where its first cell is one of
+    -- that item's, and 4 at most: a bed on a table was saved and not there, from the moment the editor closed. Those it
+    -- leaves out are built here, by the game's own (0x1391ddc: manager, result, item, cell, layer), once what they stand
+    -- on is there. It asks what is on the ground at the item's first cell for that: for the call alone the support is
+    -- there (its item, and its actor's handle in the ground's grid of them, layer + 0x18), then what was there again.
+    -- Only what is shown: the island's items are as they were. So also with others, on every console by itself.
+    local BUILD, ITEM_REACH, ACTOR_AT = 0x1391ddc, 0x267f02c, 0x13fbd50
+    local LAND_GOT, FIELD, SLOTS_AT, CELL_VT_GOT = 0x4ab27a8, 0x1f8, 0xc8, 0x4ab2010
+    local ORIGIN, HANDLES, MANAGER, LOADED = 0x10, 0x18, 0x48, 0x10 -- LOADED: a bit of an actor's + 0x248
+    local LAST_ID = 0xfff0 -- of a real item
+    local STANDS_ON, ON_IT, ON_IT_COUNT, BODY, BODY_Y = 0x2d4, 0x2f0, 0x300, 0x68, 0x27c -- of an actor
+    local CELLS_A_FRAME, ITEMS_A_LOOK, LOOK_EVERY, WAIT, NEAR, TRIES = 500, 40, 0.25, 0.6, 60, 3 -- NEAR in cells
+    local cellAt, reach, what, made, which = mem.alloc(0x20), mem.alloc(0x40), mem.alloc(0x10), mem.alloc(0x10), mem.alloc(0x10)
+    local onTop, reading, readOf, readAt, nextLook, nextItem = {}, nil, 0, 0, 0, 1
+
+    local function layerOf(i)
+        local land = ptr(ptr(game.base + LAND_GOT))
+        local field = if land ~= 0 then ptr(land + FIELD) else 0
+        return if field ~= 0 then ptr(field + SLOTS_AT + i * 0x10 + 8) else 0
+    end
+    local function atCell(x, z)
+        mem.write("u64", cellAt, ptr(game.base + CELL_VT_GOT) + 0x10)
+        mem.write("s32", cellAt + 8, x)
+        mem.write("s32", cellAt + 0xc, z)
+        return cellAt
+    end
+    local function handleSlot(layer, x, z) -- where the handle of the actor of the item with this first cell is, or 0
+        local grid = ptr(layer + HANDLES)
+        local gx, gz = x - mem.read("s32", layer + ORIGIN), z - mem.read("s32", layer + ORIGIN + 4)
+        if grid == 0 or gx < 0 or gz < 0 or gx >= mem.read("u32", grid + 8) or gz >= mem.read("u32", grid + 0xc) then
+            return 0
+        end
+        return ptr(grid + 0x10) + (gz * mem.read("u32", grid + 8) + gx) * 4
+    end
+    local function itemSlot(layer, x, z) -- its 8 bytes in the island's items, or 0
+        local l = acnh.types.FieldItemLayer(layer)
+        local grid = l.cells:grid()
+        local gx, gz = x - l.originX, z - l.originZ
+        if gx < 0 or gz < 0 or gx >= grid:width() or gz >= grid:height() then
+            return 0
+        end
+        return grid.save + grid:offset(gx, gz)
+    end
+    local function standing(x, z) -- the handle of what is on the ground in this cell, once it is all there, or 0
+        local h = mem.read("u32", game.call(game.base + ACTOR_AT, "p(pup)", which, 0, atCell(x, z)))
+        local a = if h ~= 0 then ed.actorOf(h) else 0
+        return if a ~= 0 and bit32.btest(mem.read("u32", a + 0x248), LOADED) then h else 0
+    end
+    ed.standing = standing
+
+    -- What hangs on a wall at home (posters, wall clocks, door decorations: 0x19fb8e8 says 1 for the item) had no place
+    -- outdoors: without a wall it was left at 0, 0, 0 and taken away as too far off, again and again, and its cells
+    -- didn't turn with it. On the island the answer is that it stands on the ground (0), and so it is placed, turned,
+    -- pushed and put on things like what does. Its middle is where others have their foot, so half of it was in the ground:
+    -- its picture goes up by half its height, which its cells have as their depth. Not the item itself: what of it is
+    -- solid would be above the player's feet, who then walks through and can't grab it. A model's bones (+0x110) have
+    -- their own place at +0x18: what of it to skip, and + 0x50 the shift. They are read from its files a while after
+    -- the item is set up (0x136f214, 1), and the motion it makes as the player has hold of it writes them each frame
+    -- and clears them at its end. So all of them are looked at in turn, and one that had to be raised for a while on.
+    local ON_GROUND, ON_WALL, ACTOR_ITEM, ACTOR_MODEL, MODELS = 0, 1, 0x288, 0x60, 0x1150
+    local HANDLE, NO_SHIFT, WATCH_FOR, LOOKS_A_FRAME = 0x230, 0x8000000, 1, 25
+    local onWall, nextOnWall = {}, 0
+    local WHERE, ITEMS_GOT = 0x19fb8e8, 0x4ac0428
+    local gamesOwn, described = false, mem.alloc(0x20)
+    game.hook(game.base + WHERE, "i()", function(original)
+        local where = original()
+        return if where == ON_WALL and not gamesOwn and ed.stage() then ON_GROUND else where
+    end)
+    local function hangsAtHome(actor) -- it takes the item at + 8 and its line in the item table at + 0x10
+        local items, id = ptr(ptr(game.base + ITEMS_GOT)), mem.read("u16", actor + ACTOR_ITEM)
+        local i = if items ~= 0 then id - mem.read("u16", items + 0x1f8) else -1
+        local line = if i >= 0 and i < mem.read("u32", items + 0x1d8) then ptr(ptr(items + 0x1e0) + i * 8) else 0
+        if line == 0 then
+            return false
+        end
+        mem.write("u32", described + 8, mem.read("u32", actor + ACTOR_ITEM))
+        mem.write("u32", described + 0xc, mem.read("u32", actor + ACTOR_ITEM + 4))
+        mem.write("u64", described + 0x10, line)
+        gamesOwn = true
+        local ok, where = pcall(game.call, game.base + WHERE, "i(p)", described)
+        gamesOwn = false
+        return ok and where == ON_WALL
+    end
+    game.hook(game.base + 0x136f214, "l(pu)", function(original, actor, when)
+        local r = original(actor, when)
+        if when == 1 and ed.stage() and hangsAtHome(actor) then
+            table.insert(onWall, { handle = mem.read("u32", actor + HANDLE), watched = 0 })
+        end
+        return r
+    end)
+    local function halfHeight(actor)
+        mem.write("u32", what, mem.read("u32", actor + ACTOR_ITEM))
+        mem.write("u32", what + 4, mem.read("u32", actor + ACTOR_ITEM + 4))
+        game.call(game.base + ITEM_REACH, "v(pp)", what, reach)
+        local wide, deep = mem.read("s32", reach + 0x20) - mem.read("s32", reach + 0x10), mem.read("s32", reach + 0x24) - mem.read("s32", reach + 0x14)
+        return ((if mem.read("u8", actor + ACTOR_ITEM + 2) % 2 == 0 then deep else wide) + 1) * 2.5
+    end
+    local function raise(actor, up) -- true: it had to be
+        local model = ptr(actor + ACTOR_MODEL)
+        local all = if model ~= 0 then ptr(model + MODELS) else 0
+        local did = false
+        for i = 0, if all ~= 0 then mem.read("s32", all + 0x30) - 1 else -1 do
+            local one = ptr(ptr(all + 0x38) + i * 8)
+            local shape = if one ~= 0 then ptr(one) else 0
+            local bones = if shape ~= 0 then ptr(shape + 0x110) else 0
+            local root = if bones ~= 0 then ptr(bones + 0x18) else 0
+            local skip = if root ~= 0 then mem.read("u32", root) else 0
+            if root ~= 0 and (bit32.btest(skip, NO_SHIFT) or mem.read("f32", root + 0x54) ~= up) then
+                mem.write("u32", root, bit32.band(skip, bit32.bnot(NO_SHIFT)))
+                mem.write("f32", root + 0x54, up)
+                did = true
+            end
+        end
+        return did
+    end
+    local function raiseAll()
+        if #onWall == 0 then
+            return
+        end
+        local now = os.clock()
+        local looks = math.min(LOOKS_A_FRAME, #onWall)
+        for i = #onWall, 1, -1 do
+            local one = onWall[i]
+            if now < one.watched or (i - nextOnWall) % #onWall < looks then
+                local a = ed.actorOf(one.handle)
+                if a == 0 then
+                    table.remove(onWall, i)
+                elseif bit32.btest(mem.read("u32", a + 0x248), LOADED) then
+                    one.up = one.up or halfHeight(a)
+                    if raise(a, one.up) then
+                        one.watched = now + WATCH_FOR
+                    end
+                end
+            end
+        end
+        nextOnWall += looks
+    end
+
+    local function readOnTop() -- what is on top of something, all over the island: a part each frame
+        local layer = layerOf(1)
+        if layer == 0 then
+            onTop, reading, readOf = {}, nil, 0
+            return
+        end
+        if layer ~= readOf then
+            onTop, reading, readOf, ed.itemsChanged = {}, nil, layer, true
+        end
+        if not reading then
+            if not ed.itemsChanged then
+                return
+            end
+            ed.itemsChanged, reading, readAt = false, {}, 0
+        end
+        local l = acnh.types.FieldItemLayer(layer)
+        local grid, originX, originZ = l.cells:grid(), l.originX, l.originZ
+        local width, height, save = grid:width(), grid:height(), grid.save
+        for i = readAt, math.min(readAt + CELLS_A_FRAME, width * height) - 1 do
+            local gx, gz = i % width, i // width
+            local id = mem.read("u16", save + grid:offset(gx, gz))
+            if id < LAST_ID then
+                table.insert(reading, { x = gx + originX, z = gz + originZ, id = id, tries = 0 })
+            end
+        end
+        readAt += CELLS_A_FRAME
+        if readAt >= width * height then
+            onTop, reading = reading, nil
+        end
+    end
+
+    local function under(item) -- the handle of what is under most of it, or 0; leaves the item's 8 bytes in `what`
+        local slot = itemSlot(layerOf(1), item.x, item.z)
+        if slot == 0 or mem.read("u16", slot) ~= item.id then
+            return 0
+        end
+        mem.write("u32", what, mem.read("u32", slot))
+        mem.write("u32", what + 4, mem.read("u32", slot + 4))
+        game.call(game.base + ITEM_REACH, "v(pp)", what, reach)
+        local support, most, cells = 0, 0, {}
+        for x = mem.read("s32", reach + 0x10), mem.read("s32", reach + 0x20) do
+            for z = mem.read("s32", reach + 0x14), mem.read("s32", reach + 0x24) do
+                local h = standing(item.x + x, item.z + z)
+                cells[h] = (cells[h] or 0) + 1
+                if h ~= 0 and cells[h] > most then
+                    support, most = h, cells[h]
+                end
+            end
+        end
+        return support
+    end
+
+    -- An item has places for a few on it (its + 0x318). One more is built on the ground, inside it: it goes as high as
+    -- the first of those that are on it.
+    local function lift(item, handle)
+        local a = ed.actorOf(handle)
+        if a == 0 or mem.read("u32", a + STANDS_ON) ~= 0 or not bit32.btest(mem.read("u32", a + 0x248), LOADED) then
+            return
+        end
+        local support = ed.actorOf(under(item))
+        local ring = support + ON_IT
+        local node = if support ~= 0 and mem.read("u32", support + ON_IT_COUNT) > 0 then ptr(ring + 8) else 0
+        local other = if node ~= 0 and node ~= ring then ed.actorOf(mem.read("u32", node - 8)) else 0
+        local body, its = ptr(a + BODY), if other ~= 0 then ptr(other + BODY) else 0
+        if body ~= 0 and its ~= 0 then
+            local y = mem.read("f32", its + BODY_Y)
+            if mem.read("f32", body + BODY_Y) < y then
+                mem.write("f32", body + BODY_Y, y)
+            end
+        end
+    end
+
+    local function buildOnTop(manager, item) -- true: tried
+        local ground, support = layerOf(0), under(item)
+        if ground == 0 or support == 0 then
+            return false
+        end
+        -- lent for the call: the support, where the item's first cell is
+        local floor, handle = itemSlot(ground, item.x, item.z), handleSlot(ground, item.x, item.z)
+        local lent = floor ~= 0 and handle ~= 0 and standing(item.x, item.z) == 0
+        local low, high, was = 0, 0, 0
+        if lent then
+            local a = ed.actorOf(support)
+            low, high, was = mem.read("u32", floor), mem.read("u32", floor + 4), mem.read("u32", handle)
+            mem.write("u32", floor, mem.read("u32", a + 0x288))
+            mem.write("u32", floor + 4, mem.read("u32", a + 0x28c))
+            mem.write("u32", handle, support)
+        end
+        mem.write("u32", made, 0)
+        mem.write("u32", made + 8, 1)
+        local ok, problem = pcall(game.call, game.base + BUILD, "u(ppppp)", manager, made, what, atCell(item.x, item.z), made + 8)
+        if lent then
+            mem.write("u32", floor, low)
+            mem.write("u32", floor + 4, high)
+            mem.write("u32", handle, was)
+        end
+        if not ok then
+            error(problem, 0)
+        end
+        return true
+    end
+
+    local function keepOnTop()
+        if not ed.stage() then
+            return
+        end
+        readOnTop()
+        local now = os.clock()
+        if now < nextLook or #onTop == 0 then
+            return
+        end
+        nextLook = now + LOOK_EVERY
+        local layer, at = layerOf(1), ed.lookingAt()
+        if not at then
+            return
+        end
+        local cx, cz, manager = at.x / 5, at.z / 5, nil
+        for _ = 1, math.min(ITEMS_A_LOOK, #onTop) do
+            nextItem = if nextItem >= #onTop then 1 else nextItem + 1
+            local item = onTop[nextItem]
+            local slot = if math.abs(item.x - cx) < NEAR and math.abs(item.z - cz) < NEAR then handleSlot(layer, item.x, item.z) else 0
+            if slot == 0 or mem.read("u32", slot) ~= 0 then
+                item.since, item.tries = nil, 0
+                if slot ~= 0 then
+                    lift(item, mem.read("u32", slot))
+                end
+            elseif not item.since then
+                item.since = now
+            elseif now - item.since > WAIT and item.tries < TRIES then -- (the game had its time to do it)
+                manager = manager or outdoorFurniture()
+                if manager and buildOnTop(ptr(manager + MANAGER), item) then
+                    item.since, item.tries = now, item.tries + 1
+                    return -- (one at a time)
+                end
+            end
+        end
     end
 
     -- ---- the buttons: Y removes, ZL turns, ZR resizes what's near the cursor (those presses hidden from the game);
@@ -619,5 +908,7 @@ return function(ed)
         keepOverrides()
         rebuildShapes()
         rescanFurniture()
+        keepOnTop()
+        raiseAll()
     end)
 end

@@ -44,6 +44,9 @@ The editor changes islands, so it stays out of other people's. While you play wi
 host or as visitor, every switch is off and both phone apps leave the phone. They come back once you play alone
 again.
 
+One thing stays on: since 3.0 the game takes away furniture it finds misplaced when an island loads (in water, or on
+top of something it can't stand on). The mod skips that check, also with others, so nothing vanishes from your island.
+
 ## What's in this repository
 
 | Folder | What it is |

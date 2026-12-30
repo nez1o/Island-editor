@@ -2,6 +2,32 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
+## Unreleased
+
+Your island as it was:
+- Furniture on top of other furniture is no longer taken away when the island loads. Before, only what stood on the
+  ground was kept (in water, say), and what was on top of it went. Both of the game's checks are now skipped.
+- Also while you play with others, in every build. What the game already took away isn't brought back: load the save
+  from before it with this version.
+- What stands on something but reaches over its edge is now shown. The game saved it, but left it out when the island
+  loaded or the editor closed.
+- About 30 items the game doesn't allow (some clothes, for example) were taken from the island at every load. They stay.
+
+Island editor:
+- The item list's "Other" tab has everything the catalogue leaves out: wall furniture, posters, photos, door
+  decorations and more.
+- What hangs on a wall at home now stands on the ground outdoors. It turns, moves, goes on top of other things and can
+  be pushed and pulled like any furniture.
+- Furniture with things on top of it can be pushed and pulled, and what is on it goes along.
+- Furniture goes on top of any other furniture, not only small things on tables. The island has two layers: a third
+  thing on top of two finds no place.
+- Fixed: furniture put down where another already stood was lost. It now stops where there is room.
+- Fixed: furniture turns with things on top of it, and on top of other things.
+- L goes from the lower item to the one on top and back also where the upper one reaches over the edge. Before, the
+  button was gone once the lower one was selected.
+- Furniture from the item list appears at the cursor, also over water or on top of something. Before, the game moved it
+  to the nearest usual spot.
+
 ## 1.3 (2026-12-28)
 
 Download: [Island Editor v1.3](https://github.com/nez1o/Island-editor/releases/tag/v1.3), one file for each platform.

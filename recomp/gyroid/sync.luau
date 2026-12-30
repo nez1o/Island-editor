@@ -226,6 +226,22 @@ return function(ed)
 
     ed.itemAt = itemAt
 
+    function ed.taken(index, x, z) -- something is in this cell of the island's items (0 the ground, 1 on top): also a part
+        local land = ptr(ptr(game.base + LAND_GOT))
+        local field = if land ~= 0 then ptr(land + FIELD) else 0
+        local layer = if field ~= 0 then ptr(field + SLOTS + index * 0x10 + 8) else 0
+        if layer == 0 then
+            return false
+        end
+        local l = acnh.types.FieldItemLayer(layer)
+        local grid = l.cells:grid()
+        local gx, gz = x - l.originX, z - l.originZ
+        if gx < 0 or gz < 0 or gx >= grid:width() or gz >= grid:height() then
+            return true -- (nothing goes there)
+        end
+        return mem.read("u16", grid.save + grid:offset(gx, gz)) ~= EMPTY
+    end
+
     local function same(a, b)
         return a == b or (a ~= nil and b ~= nil and a[1] == b[1] and a[2] == b[2])
     end
@@ -275,6 +291,7 @@ return function(ed)
         end
     end
     game.hook(game.base + PUT, "b(ppp)", function(original, layer, item, cell)
+        ed.itemsChanged = true -- (structures.luau: what stands on something)
         if note(layer, cell) and item ~= 0 then
             ed.lastPut = { layerIndex(layer), mem.read("s32", cell + 8), mem.read("s32", cell + 0xc),
                 { mem.read("u32", item), mem.read("u32", item + 4) }, os.clock() }
@@ -282,6 +299,7 @@ return function(ed)
         return original(layer, item, cell)
     end)
     game.hook(game.base + CLEAR, "v(pp)", function(original, layer, cell)
+        ed.itemsChanged = true
         if note(layer, cell) then
             local x, z = mem.read("s32", cell + 8), mem.read("s32", cell + 0xc)
             local item = itemAt(layer, x, z)

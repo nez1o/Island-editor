@@ -307,6 +307,13 @@ return function(state)
         end
     end
 
+    function ed.lookingAt() -- where furniture is looked after: at the editor's cursor, or the player, or nil
+        if editorUp() then
+            return readVec(layout + CURSOR)
+        end
+        return if player ~= 0 then readVec(player + PLAYER_POS) else nil
+    end
+
     function ed.actorOf(h) -- the live actor of a handle, or 0
         local tab = if h ~= 0 then actorTable() else 0
         local arr = if tab ~= 0 then ptr(tab + 8) else 0
@@ -993,7 +1000,8 @@ return function(state)
     -- still to come: outdoors 0x3451b90 leaves out what can't stand there). Which are real items is read from the
     -- game's item table as it is loaded ([main+4ac0428]: the first id +0x1f8, how many +0x1d8, a row each +0x1e0): a
     -- row's +0x34 says whether the catalogue has it (for sale, or not for sale), +0x70 its kind; both are names' CRC32.
-    -- Of those the catalogue hasn't, only nature's kinds below: the rest are the game's own stand-ins
+    -- Of those the catalogue hasn't: nature's kinds, and the kinds that are there as furniture when they are put down
+    -- outdoors (each item tried; the rest, like wallpaper, money or villagers' clothes, shows nothing there)
     local FILL, FLAG_GET, OFFERED, OFFERED_SIZE = 0x3444280, 0x264bce0, 0x1069a0, 0x754
     local ITEMS_GOT, ITEM_ROW, ITEM_IDS = 0x4ac0428, 548, 15000
     local ROW_CATALOGUE, ROW_KIND, ROW_ID = 0x34, 0x70, 0x118
@@ -1014,7 +1022,17 @@ return function(state)
         "StarPiece", "Feather" } do
         NATURE[crc32(kind)] = true
     end
-    local everyItem = nil -- the bits, a word each 32 items, and how many are on
+    local SHOWS = {}
+    for _, kind in { "Accessory", "Axe", "Bag", "Bottoms", "Bromide", "Cap", "ChangeStick", "CommonFabricObject",
+        "CommonFabricRug", "CommonFabricTexture", "Counter", "DoorDeco", "DummyFtr", "DummyHowtoBook",
+        "DummyRecipe", "EventObjFtr", "FishingRod", "FlowerShower", "Ftr", "FtrWall", "HarvestDish", "Helmet",
+        "HousePost", "JuiceFuzzyapple", "Ladder", "Lantern", "LicenseItem", "Megaphone", "MyDesignObject",
+        "MyDesignTexture", "Net", "Ocarina", "OnePiece", "OneRoomBox", "Pillar", "Poster", "Rug", "RugMyDesign",
+        "Shoes", "ShopTorso", "SmartPhone", "SoySet", "SubToolGeneric", "Tops", "WoodenStickTool" } do
+        SHOWS[crc32(kind)] = true
+    end
+    local NEVER = { [2563] = true, [10918] = true, [10919] = true, [11094] = true } -- of those kinds, but don't show
+    local everyItem = nil -- the bits, a word each 32 items; how many are on; by id, whether one that shows is an extra
     local function allItems()
         if everyItem then
             return everyItem
@@ -1025,7 +1043,7 @@ return function(state)
             return nil
         end
         local first, count = mem.read("u16", items + 0x1f8), mem.read("u32", items + 0x1d8)
-        local words, n, checked = {}, 0, false
+        local words, n, checked, shows = {}, 0, false, {}
         for i = 0, math.min(count, ITEM_IDS - first) - 1 do
             local row, id = ptr(rows + i * 8), first + i
             if row ~= 0 then
@@ -1038,8 +1056,12 @@ return function(state)
                         return nil
                     end
                 end
-                if mem.read("u16", row + ROW_ID) == id
-                    and (CATALOGUE[mem.read("u32", row + ROW_CATALOGUE)] or NATURE[mem.read("u32", row + ROW_KIND)]) then
+                local listed = CATALOGUE[mem.read("u32", row + ROW_CATALOGUE)]
+                local kind = mem.read("u32", row + ROW_KIND)
+                if mem.read("u16", row + ROW_ID) == id and (listed or NATURE[kind] or SHOWS[kind] and not NEVER[id]) then
+                    if SHOWS[kind] and not NEVER[id] then
+                        shows[id] = not listed
+                    end
                     local w = id // 32
                     words[w] = bit32.bor(words[w] or 0, bit32.lshift(1, id % 32))
                     n += 1
@@ -1047,16 +1069,19 @@ return function(state)
             end
         end
         if n > 0 then
-            everyItem = { words = words, n = n }
+            everyItem = { words = words, n = n, shows = shows }
         end
         return everyItem
     end
 
     -- Its tabs outdoors ([main+566cb44], 9 numbers, set as the game starts) have none for rugs (7) and one for what a
     -- Happy Home Paradise client asked for (0x77): on the island that one is the rugs'. What can't stand outdoors is
-    -- left out by 0x3451b90 (the item; true: it stays): rugs stay in, found as their tab finds them (0x3317bf4)
+    -- left out by 0x3451b90 (the item; true: it stays): rugs stay in, found as their tab finds them (0x3317bf4), and so
+    -- does all that shows. What the game wouldn't list is in "Other" too (its test: 0x331ae24). For an item that is
+    -- picked it asks why that can't be put down (0x3357ed0, 0: it can; what hangs on a wall can't): all that shows can
     local OUTDOOR_TABS, TAB_ORDER, TAB_RUGS, STANDS_OUTDOORS, IS_RUG = 0x566cb44, 0x77, 7, 0x3451b90, 0x3317bf4
-    local filling, inFill, rugs = 0, false, 0
+    local IN_OTHER, WHY_NOT = 0x331ae24, 0x3357ed0
+    local filling, inFill, rugs, gamesOwn = 0, false, 0, false
     local function rugTab(on)
         local at = game.base + OUTDOOR_TABS
         local is, want = mem.read("u32", at), if on then TAB_RUGS else TAB_ORDER
@@ -1068,11 +1093,39 @@ return function(state)
         if original(item) then
             return true
         end
+        if gamesOwn then
+            return false
+        end
+        if item ~= 0 and everyItem and everyItem.shows[mem.read("u16", item)] ~= nil and (inFill or editorMap()) then
+            return true
+        end
         if item ~= 0 and (inFill or editorMap()) and game.call(game.base + IS_RUG, "b(pp)", 0, item) then
             rugs += 1
             return true
         end
         return false
+    end)
+    function ed.standsOutdoors(item) -- as the game has it
+        local was = gamesOwn
+        gamesOwn = true
+        local ok, r = pcall(game.call, game.base + STANDS_OUTDOORS, "b(p)", item)
+        gamesOwn = was
+        return ok and r
+    end
+    game.hook(game.base + IN_OTHER, "b(pp)", function(original, this, item)
+        if original(this, item) then
+            return true
+        end
+        if item == 0 or not everyItem or not (inFill or editorMap()) then
+            return false
+        end
+        local extra = everyItem.shows[mem.read("u16", item)]
+        return extra or extra == false and not ed.standsOutdoors(item)
+    end)
+    game.hook(game.base + WHY_NOT, "u(pu)", function(original, item, where)
+        local why = original(item, where)
+        local shows = why ~= 0 and item ~= 0 and everyItem ~= nil and everyItem.shows[mem.read("u16", item)] ~= nil
+        return if shows and editorMap() then 0 else why
     end)
     game.hook(game.base + FILL, "l(plll)", function(original, page, ...)
         inFill = page ~= 0 and editorMap()
@@ -1150,17 +1203,176 @@ return function(state)
         end
     end)
 
-    -- items go anywhere
-    game.hook(game.base + 0x13ea4c0, "u(plllllll)", function(original, holder, ...)
-        local r = original(holder, ...)
-        if holder == 0 or not editorMap() then
-            return r
+    -- Items go anywhere, and on top of anything. The game's fit test of the furniture in the hand (0x137e7e0: its actor,
+    -- the layer it finds, where) tries the ground (0), then on top of what is there (1), which only a small thing on a
+    -- table's top passes. Where it says no: on the ground where that is free, whatever it is, else on top of what is
+    -- there: its height is the top of what is under it (ItemParam has one for nearly all furniture). The island has
+    -- these two layers and no more, and what is put where its layer is taken is lost (the layer's put, 0x11e5290,
+    -- refuses it, after the hand let go). So where both are taken, or the ground is and something stands on it, the game's
+    -- own no counts: it stops where there is room, or stays in the hand.
+    do
+        local ONE_FURNITURE, KIND, GROUP = 1, 0x18, 0xe8 -- of the hand: what it holds, how many more
+        local FITS, FOOTPRINT = 0x137e7e0, 0x137e698 -- (actor, area, where): the cells it would take: + 0x10 to + 0x20
+        local ON_IT, ON_IT_COUNT, BODY, POSITION, YAW = 0x2f0, 0x300, 0x68, 0x278, 0x2b4
+        local WHERE_AT, WHERE_YAW, WHERE_LAYER, CELL = 8, 0x14, 0x18, 5
+        local rect, there = mem.alloc(0x30), mem.alloc(0x20)
+        local placing = game.scope()
+        local alone, refused = false, false
+
+        local function free(index, x1, z1, x2, z2)
+            for x = x1, x2 do
+                for z = z1, z2 do
+                    if ed.taken(index, x, z) then
+                        return false
+                    end
+                end
+            end
+            return true
         end
-        if mem.read("u8", holder + 0x88) ~= 0 then
-            mem.write("u8", holder + 0x78, 1)
+        local function area(actor, where)
+            game.call(game.base + FOOTPRINT, "v(ppp)", actor, rect, where)
+            return mem.read("s32", rect + 0x10), mem.read("s32", rect + 0x14), mem.read("s32", rect + 0x20), mem.read("s32", rect + 0x24)
         end
-        return 1
-    end)
+        local function roomOnIt(actor, where) -- also for what stands on it, which may reach over its edges
+            local count = mem.read("u32", actor + ON_IT_COUNT)
+            local body = ptr(actor + BODY)
+            if count == 0 or body == 0 then
+                return true
+            end
+            local at, reach = ed.readVec(body + POSITION), 0
+            local ring = actor + ON_IT
+            local node = ptr(ring + 8)
+            for _ = 1, math.min(count, 16) do
+                local on = if node ~= 0 and node ~= ring then ed.actorOf(mem.read("u32", node - 8)) else 0
+                local its = if on ~= 0 then ptr(on + BODY) else 0
+                if its ~= 0 then
+                    local p = ed.readVec(its + POSITION)
+                    mem.write("u64", there, mem.read("u64", where))
+                    ed.writeVec(there + WHERE_AT, p)
+                    mem.write("u32", there + WHERE_YAW, mem.read("u32", its + YAW))
+                    mem.write("u32", there + WHERE_LAYER, 1)
+                    local x1, z1, x2, z2 = area(on, there)
+                    local half = math.max(x2 - x1, z2 - z1) * CELL / 2 + CELL / 2
+                    reach = math.max(reach, math.max(math.abs(p.x - at.x), math.abs(p.z - at.z)) + half)
+                end
+                node = if node ~= 0 then ptr(node + 8) else 0
+            end
+            local x, z = mem.read("f32", where + WHERE_AT), mem.read("f32", where + WHERE_AT + 8)
+            reach -= 0.5
+            return free(1, math.floor((x - reach) / CELL), math.floor((z - reach) / CELL),
+                math.floor((x + reach) / CELL), math.floor((z + reach) / CELL))
+        end
+        local function layerFor(actor, where) -- 0, 1, or nil: no room
+            if mem.read("u32", where + WHERE_LAYER) > 1 then
+                return 0
+            end
+            local x1, z1, x2, z2 = area(actor, where)
+            if free(0, x1, z1, x2, z2) then
+                return if roomOnIt(actor, where) then 0 else nil
+            end
+            local onTop = alone and mem.read("u32", actor + ON_IT_COUNT) == 0 and free(1, x1, z1, x2, z2)
+            return if onTop then 1 else nil
+        end
+
+        game.hook(game.base + FITS, "b(ppp)", function(original, actor, layer, where)
+            local fits = original(actor, layer, where)
+            if not placing:get() or fits and roomOnIt(actor, where) then
+                return fits
+            end
+            local on = layerFor(actor, where)
+            if on then
+                mem.write("u32", layer, on)
+            else
+                refused = true
+            end
+            return on ~= nil
+        end)
+        -- Turned where it stands, or turned, pushed or pulled by the player (all 0x1375430: the actor and all that is on
+        -- it, how far, how turned), the game asks its spot test (0x138e51c: 9 = it fits) for each thing, after it took it
+        -- out of its cells. There too: it fits where its cells are free, whatever is there or under it. Its cells: the
+        -- item's own for how it is turned (0x19fb7fc), from the cell asked for. For the player that is so for what is on
+        -- top, and for what the game has no place for outdoors; the rest isn't pushed into rivers or walls.
+        local MOVE, SPOT_TEST, ITEM_CELLS, SPOT_FITS = 0x1375430, 0x138e51c, 0x19fb7fc, 9
+        local SPOT_X, SPOT_Z, SPOT_TURNED, SPOT_LAYER = 0x10, 0x14, 0x18, 0x1c
+        local turning, size, first = game.scope(), nil, nil
+        game.hook(game.base + MOVE, "b(pppppuu)", function(original, actor, ...)
+            if actor == 0 or not editorMap() then
+                return original(actor, ...)
+            end
+            local anywhere = editorUp() or not ed.standsOutdoors(actor + 0x288)
+            return turning:with(if anywhere then 0 else 1, original, actor, ...) -- the first layer where it goes anywhere
+        end)
+        game.hook(game.base + ITEM_CELLS, "v(ppu)", function(original, item, cells, turned)
+            original(item, cells, turned)
+            if size == false then
+                size = { mem.read("s32", cells + 0x20), mem.read("s32", cells + 0x24) }
+            end
+        end)
+        game.hook(game.base + SPOT_TEST, "i(pp)", function(original, map, spot)
+            if not turning:get() and first ~= false then
+                return original(map, spot)
+            end
+            size = false
+            local result = original(map, spot)
+            local its = size
+            size = nil
+            local layer = mem.read("u32", spot + SPOT_LAYER)
+            if not its or layer > 1 then
+                return result
+            end
+            local x, z = mem.read("s32", spot + SPOT_X), mem.read("s32", spot + SPOT_Z)
+            local cells = { x, z, x + its[1], z + its[2] }
+            if first == false then
+                first = { cells = cells, turned = mem.read("u32", spot + SPOT_TURNED) }
+                return result
+            end
+            local from = turning:get()
+            return if layer >= from and free(layer, table.unpack(cells)) then SPOT_FITS else result
+        end)
+        -- Put there from the item list (0x138a480: finds the spot for what is asked), it goes where the cursor is, the
+        -- first spot it tries: on the ground where that is free, else on top of what is there. Only where both are taken
+        -- it is the game's own search, which goes on to the nearest spot it likes.
+        local FIND_SPOT, ASKED_LAYER, FOUND_LAYER = 0x138a480, 0x18, 0x24
+        game.hook(game.base + FIND_SPOT, "i(pp)", function(original, found, asked)
+            if not editorMap() or mem.read("u32", asked + ASKED_LAYER) > 1 then
+                return original(found, asked)
+            end
+            first = false
+            local result = original(found, asked)
+            local spot = first
+            first = nil
+            local layer = if not spot then nil
+                elseif free(0, table.unpack(spot.cells)) then 0
+                elseif free(1, table.unpack(spot.cells)) then 1
+                else nil
+            if not layer then
+                return result
+            end
+            mem.write("u64", found, mem.read("u64", asked))
+            mem.write("s32", found + SPOT_X, spot.cells[1])
+            mem.write("s32", found + SPOT_Z, spot.cells[2])
+            mem.write("u32", found + SPOT_TURNED, spot.turned)
+            mem.write("u32", found + FOUND_LAYER, layer)
+            return SPOT_FITS
+        end)
+        game.hook(game.base + 0x13ea4c0, "u(plllllll)", function(original, holder, ...)
+            if holder == 0 or not editorMap() then
+                return original(holder, ...)
+            end
+            refused, alone = false, false
+            if mem.read("u32", holder + KIND) == ONE_FURNITURE then
+                alone = mem.read("s32", holder + GROUP) <= 0
+                placing:with(true, original, holder, ...)
+            else
+                original(holder, ...)
+            end
+            local yes = if refused then 0 else 1
+            if mem.read("u8", holder + 0x88) ~= 0 then
+                mem.write("u8", holder + 0x78, yes)
+            end
+            return yes
+        end)
+    end
 
     -- The cursor's own height is always 0, so the camera stayed down as the cursor went up a cliff. It looks at the
     -- height of the land there instead, eased, as it goes up and down with the player.
@@ -1280,8 +1492,39 @@ return function(state)
         if gate and bit32.band(r, 1) == 0 then
             swapOn()
         end
+        -- L changes between what is on the ground and what is on top of it, where the game finds something on top in the
+        -- cells of what is pointed at (0x13d21cc). It asks for items with their first cell there (a4 0): one that reaches
+        -- over the edge was not found, and there was no L to go back to it. So any cell of an item counts there (a4 1).
+        -- Others ask like it (e.g. to pick several, where that would take one twice): only it has its three so in a row.
+        if a4 == 0 and inHover == 0 and bit32.band(r, 1) == 0 and l ~= 0 and l == layout and kind == q - 4
+            and at == q + 0x188 and mem.read("u32", kind) == 1 and editorMap() then
+            r = original(l, q, at, kind, 1, a5, a6, a7)
+        end
         return r
     end)
+
+    -- L to what is on the ground (event 0x12 of 0x13ca580): the game leaves the cursor where it is, on the part of the
+    -- thing on top that reaches over the edge too, where there is nothing under it: L did nothing. It goes to the middle
+    -- of what is under it then, as the game does it the other way (+ 0xb30: how far the cursor goes at the next hover).
+    do
+        local EVENT, TO_GROUND, POINTED, STANDS_ON = 0x13ca580, 0x12, 0xbcc, 0x2d4
+        local MOVE, BODY, POSITION, CELL = 0xb30, 0x68, 0x278, 5
+        game.hook(game.base + EVENT, "v(pp)", function(original, l, event)
+            original(l, event)
+            if l == 0 or l ~= layout or event == 0 or mem.read("u32", event) ~= TO_GROUND or not editorMap() then
+                return
+            end
+            local top = ed.actorOf(mem.read("u32", l + POINTED))
+            local under = if top ~= 0 then mem.read("u32", top + STANDS_ON) else 0
+            local a = ed.actorOf(under)
+            local body = if a ~= 0 then ptr(a + BODY) else 0
+            local at = readVec(l + CURSOR)
+            if body ~= 0 and ed.standing(math.floor(at.x / CELL), math.floor(at.z / CELL)) ~= under then
+                local to = readVec(body + POSITION)
+                writeVec(l + MOVE, vector.create(to.x - at.x, 0, to.z - at.z))
+            end
+        end)
+    end
 
     -- the player's button handler: the player is free; the app asked for the editor
     game.hook(game.base + 0x2268cd4, "b(p)", function(original, p)

@@ -103,36 +103,66 @@ return function(state)
     end)
 
     -- ---- keep creative item placements ------------------------------------------------------------------------------
-    -- Since 3.0 the island's load checks its field items (0x1288630, argument: the map, 0 = the island) and removes
-    -- one it finds misplaced, e.g. furniture in water: at 0x1288bf4 it calls the item layer's clear (0x11e5af4: layer,
-    -- position) on its layer 0. The Switch mod NOPs that call. Clear is used everywhere, so here it is skipped only
-    -- inside that check and only on the layer that call clears; the check's other clear (0x1288c80, layer 1) runs, as
-    -- on the Switch. Layer 0 as the check finds it: field land manager ([[0x4ab27a8]]) + 0x1f8 for map 0, else
-    -- + 0x30 + map * 8 (map < 0x39); that object + 0xc8 + 8.
+    -- Since 3.0 the island's load (at boot when it is asked for or on a new day: 0x266dba0; also 0x25e36d0) checks its
+    -- field items (the map's in the argument) and takes away what it finds misplaced: 0x1288630 what stands on the
+    -- ground (layer 0, e.g. in water, at 0x1288bf4) with all that is on top of it (layer 1, at 0x1288c80), 0x1288cf0
+    -- what is on top of something by itself (layer 1, at 0x128901c: nothing under it that is a table, too big for it).
+    -- They do nothing else, so neither runs. (The Switch mod's patch skips only the first of the three removals: all on top of something went.)
+    -- Also with others, in the public build too: it only leaves the island as it was saved.
 
-    local FIELD_LAND_GOT, CHECK_ITEMS, CLEAR_ITEM = 0x4ab27a8, 0x1288630, 0x11e5af4
-    local checking = game.scope()
-    hook(CHECK_ITEMS, "v(u)", function(original, map)
-        if not on("keepItems") then
-            return original(map)
+    for _, check in { 0x1288630, 0x1288cf0 } do
+        hook(check, "v(u)", function(original, map)
+            if state.value("keepItems") ~= true then
+                original(map)
+            end
+        end)
+    end
+
+    -- Each load also goes over both layers of the save (0x1286c10: 288 columns of 192 cells): it empties cells with no
+    -- item that exists and those of a missing item's space, which is right, but also those with one of its list of
+    -- items it doesn't allow (0x267f7f0, some 30 of them). Those are put back, with their space. Nothing changes most of
+    -- the time, so what it was is compared as a whole first (memcmp, 0x3f03380).
+    do
+        local CHECK, NOT_ALLOWED, COMPARE, COLUMNS, CELLS, CELL, FILLER = 0x1286c10, 0x267f7f0, 0x3f03380, 288, 192, 8, 0xfffd
+        local COLUMN = CELLS * CELL
+        local was = 0
+        local function changed(at, from, size)
+            return game.call(game.base + COMPARE, "i(ppl)", at, from, size) ~= 0
         end
-        local land = ptr(ptr(game.base + FIELD_LAND_GOT))
-        local slot = if land == 0 then 0 elseif map == 0 then land + 0x1f8 elseif map < 0x39 then land + 0x30 + map * 8
-            else land + 0x30
-        local field = ptr(slot)
-        local layer0 = ptr(if field ~= 0 then field + 0xc8 + 8 else 0)
-        if layer0 == 0 then
-            return original(map)
-        end
-        checking:with(layer0, original, map)
-    end)
-    hook(CLEAR_ITEM, "v(pp)", function(original, layer, position)
-        local layer0 = checking:get()
-        if layer0 ~= nil and layer == layer0 then
-            return
-        end
-        original(layer, position)
-    end)
+        hook(CHECK, "v(p)", function(original, cells)
+            if cells == 0 or state.value("keepItems") ~= true then
+                return original(cells)
+            end
+            if was == 0 then
+                was = mem.alloc(COLUMNS * COLUMN)
+            end
+            mem.copy(was, cells, COLUMNS * COLUMN)
+            original(cells)
+            if not changed(cells, was, COLUMNS * COLUMN) then
+                return
+            end
+            local space, back = {}, {}
+            for x = 0, COLUMNS - 1 do
+                for z = 0, if changed(cells + x * COLUMN, was + x * COLUMN, COLUMN) then CELLS - 1 else -1 do
+                    local at = x * COLUMN + z * CELL
+                    local id = mem.read("u16", was + at)
+                    if id ~= mem.read("u16", cells + at) then
+                        if id == FILLER then
+                            table.insert(space, at)
+                        elseif game.call(game.base + NOT_ALLOWED, "b(p)", was + at) then
+                            mem.copy(cells + at, was + at, CELL)
+                            back[at] = true
+                        end
+                    end
+                end
+            end
+            for _, at in space do -- (its last two bytes: how many cells it is from the item's first)
+                if back[at - mem.read("u8", was + at + 6) * COLUMN - mem.read("u8", was + at + 7) * CELL] then
+                    mem.copy(cells + at, was + at, CELL)
+                end
+            end
+        end)
+    end
 
     -- ---- trees anywhere --------------------------------------------------------------------------------------------
 

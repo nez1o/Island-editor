@@ -352,6 +352,18 @@ Trampolines on the cliff/river tool state exec/exit handlers (`0x229dcd8`, `0x22
   write watchpoint on the item layer tile (save image + 0x25fe88 for the test moon, item 0x1AAD): writer
   main+0x11e59bc, called via 0x11e5af4 from 0x1288bf4 (condition at 0x1288bd8: not placeable per 0x87bf30,
   or w24). Init NOPs the `bl 0x11e5af4` at 0x1288bf4. The land flag ValidateVillageSave (=1) is not it.
+  That NOP keeps only layer 0. The same function (0x1288630) clears layer 1 over the item's cells at 0x1288c80, and
+  0x1288cf0, right after it, clears layer 1 by itself (0x128901c). The Luau mod skips both functions. They run from
+  0x266dba0 (boot, or a new day: days at +0, "asked" byte +0x29) and 0x25e36d0, for map 1 or 0x32.
+  The outdoor furniture manager (0x13a3d60) builds a layer 1 item only when its first cell is one of a ground item's
+  cells, 4 for each at most. The others stay saved without an actor; `structures.luau` builds them with 0x1391ddc.
+  A third check, 0x1286c10, goes over both layers at every load (0x1286940, 0x1c61e54): ids without an item, ids on a
+  list (0x267f7f0: 12201, 12859 to 12861, 13200, 13915 ...) and orphaned fillers are emptied. `rules.luau` puts the
+  listed ones back. Not touched: the game clears a fixed area on the south beach at each load (about cells 82 to 105,
+  160 up) and puts 14815 there. The same list is used for homes (0x26f87b0): not changed.
+  Wall items: 0x19fb8e8 says where an item goes (1 wall, 3 rug, 0 ground). The size (0x19fb7fc), the actor's kind
+  (+0x2a4) and its placing part (0x143a17c) follow from it, so answering 0 on the island is enough. In the item list,
+  0x3357ed0 gives the reason an item can't be put down (0: none); 0x344f650 is "gets planted".
 - **Fences anywhere (v0.69)**: normal fence placing: fence maker state 0xa7 = cFenceMakerActionNG; its checks in
   0x238b100.. are skipped (0x238b1f8 / 0x238b3c8 / 0x238b408). Island editor fence tool (found live on a Switch
   with Atmosphere's GDB stub, port 22225, enable_standalone_gdbstub; branch coverage at a refused vs an allowed

@@ -9,6 +9,7 @@ Both phone apps come after the game's own apps in the NookPhone (none of the gam
   - D-pad left opens the build menu.
   - Press the right stick in for the Camera & cursor panel: Zoom (40-200%), Angle (10-85 degrees or top-down), Turning (Smooth, Snap 90, Snap 45), Cursor speed (50-300%) and Reset. Your choices are kept.
   - The right stick turns the camera left / right. On PC it also zooms when pushed up / down.
+  - Furniture goes on top of any other: a chair on a table, a lantern on a log. An island has two layers, so nothing goes on top of what is itself on top of something, and a thing with others on it stays on the ground. It turns with them, though. A new one from the item list appears at the cursor, or on top of what is there. The list's "Other" tab has what the catalogue leaves out, wall furniture and posters too: they stand on the ground outdoors, and turn and move like the rest.
   - D-pad right opens the item list: all of the catalogue that can stand outdoors, with a tab for rugs.
   - Put the hand on a villager and hold A to pick them up; they come along with the cursor until you let go. Where you put them isn't saved: they walk on from there.
   - Mouse (option, only where the game's build gives mods the mouse): click to pick up and put down, or hold and drag. Drag from empty ground to select several. Right click opens the camera panel, takes away while terraforming, or closes the item list. In the item list the hand follows the mouse, a click opens a tab, and the middle button scrolls.
@@ -17,7 +18,7 @@ Both phone apps come after the game's own apps in the NookPhone (none of the gam
 - **Rules**: trees, rugs, partitions, fences and terraforming anywhere, level 4, instant bridges, and the Slumber HUD.
 
 ## Playing with others
-Gyroid changes islands, so it stays out of other people's. While you play with others, local or online, as host or as visitor, all of its switches are off and its two apps leave the phone. They come back once you play alone again.
+Gyroid changes islands, so it stays out of other people's. While you play with others, local or online, as host or as visitor, all of its switches are off and its two apps leave the phone. They come back once you play alone again. One thing stays on: the game's own check that takes away "misplaced" furniture when an island loads is skipped, also with others.
 
 ## Install
 Import the release zip from the launcher's **Mods** row and turn it on. Or by hand:
