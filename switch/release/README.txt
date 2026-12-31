@@ -1,4 +1,4 @@
-Gyroid (Lua) for the Switch - v1.6
+Gyroid (Lua) for the Switch - v1.7
 Animal Crossing: New Horizons 3.0.3 only.
 
 Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a
@@ -17,6 +17,19 @@ EMULATORS (EDEN, RYUJINX)
 1. Copy the "Gyroid Lua" folder into the game's mod folder
    (Eden: right-click the game > Open Mod Data Location).
 2. Turn Island Editor's mod off.
+
+NEW IN v1.7
+(Tried in the PC versions of the mod; on the Switch only its start was tested,
+in an emulator.)
+- Island editor: Placement, a new row in the Camera & cursor panel (hold L,
+  press X). Put furniture down in steps of 1 tile, 1/2, 1/4, 1/8, or anywhere.
+- Island editor: new terraforming tool, Cliff corners (+ picks it): A makes a
+  cliff's outer corner round, Y square again.
+- Tall cliffs have one smooth wall, without gaps, and no longer vanish when
+  seen from afar or when their top is out of the picture.
+- Raising and lowering cliffs no longer flickers.
+- Fixed: after undo or redo of cliffs a tile could turn into a corner piece;
+  some cliff shapes couldn't be raised or lowered.
 
 NEW IN v1.6
 (Tried in the PC versions of the mod; on the Switch only its start was tested,

@@ -1,5 +1,5 @@
 -- Island Editor's note at the top of the picture (its app::Toast): a cream pill with brown text, a tool's flat icon at
--- its left (1 cliffs, 2 waterscaping, 3 waterfall) and, for a switch, an ON / OFF chip at its right. It fades in,
+-- its left (1 cliffs, 2 their corners, 3 waterscaping, 4 waterfall) and, for a switch, an ON / OFF chip at its right. It fades in,
 -- stays a moment and fades out, whatever the player does. pill(text, icon?, switch?)
 local screen = require("@acnh/screen")
 
@@ -19,6 +19,10 @@ local C = {
 local ICONS = {
     { -- two-step cliff
         { 0, 11, 12, 15, "cliffSide" }, { 12, 4, 14, 22, "cliffSide" }, { 0, 8, 12, 4, "cliff" }, { 12, 0, 14, 5, "cliff" },
+    },
+    { -- a cliff with a round corner
+        { 0, 5, 26, 21, "cliffSide", 10 }, { 13, 5, 13, 21, "cliffSide" }, { 0, 5, 13, 11, "cliffSide", 5 },
+        { 0, 0, 26, 14, "cliff", 7 }, { 13, 0, 13, 14, "cliff" },
     },
     { -- a water drop over a pond
         { 9.75, 5.15, 6.5, 6.5, "water", 0, 45 }, { 6.5, 6.5, 13, 13, "water", 6.5 }, { 0, 20, 26, 6, "water", 3 },

@@ -11,6 +11,7 @@
 --   Cursor speed  50 to 300%: how fast the editor's cursor goes. The cursor's move (in 0x13ce120) keeps where it was
 --            at +0xa30 and adds the frame's move to +0xa3c, then calls 0x13ce4e0 (its bounds and the rest): just
 --            before that, the move is scaled (not the snap to the middle of a square when the stick is let go).
+--   Placement  1 tile, 1/2 (the game's own), 1/4, 1/8 or Anywhere: the steps furniture is put down in (placement.luau).
 --   Mouse movement  On / Off: the mouse moves the cursor (mouse.luau; the same switch as in Gyroid's menu).
 --   Reset    the game's view: 100%, its angle, facing north.
 --   Undo, Redo  the last furniture change, taken back or done again (undo.luau).
@@ -51,9 +52,9 @@ local HINT = if game.captureMouse then "Hold L and press X (keyboard: Q + X) for
 
 -- the panel: Gyroid's menu's look (menu.luau), small, at the left under the editor's D-pad guide
 local S = 1.5
-local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 40 * S, 48 * S, 6 * S, 30 * S, 34 * S
+local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 36 * S, 48 * S, 6 * S, 30 * S, 34 * S
 local RADIUS, BORDER = 18 * S, 2 * S
-local ROWS = if game.captureMouse then 8 else 7 -- (the mouse's only where the runtime gives mods the mouse)
+local ROWS = if game.captureMouse then 9 else 8 -- (the mouse's only where the runtime gives mods the mouse)
 local PH = HEAD + PAD + ROWS * ROW + PAD + HELP + FOOT
 local CX, CY = -960 + 40 * S + PW / 2, 540 - 360 - PH / 2
 local C = {
@@ -275,6 +276,10 @@ return function(state, ed)
         {
             label = "Cursor speed", help = "How fast the cursor moves.",
             text = function() return `{cursorSpeed()}%` end, change = stepSpeed,
+        },
+        {
+            label = "Placement", help = "How finely furniture can be placed.",
+            text = function() return ed.placement() end, change = function(d) ed.stepPlacement(d) end,
         },
         {
             label = "Reset camera", help = "The game's own view, facing north.",

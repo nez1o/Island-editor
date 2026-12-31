@@ -533,6 +533,7 @@ return function(ed)
     -- ---- for undo.luau: what this player changed, changed back ----------------------------------------------------------
 
     ed.itemIn = itemOf
+    ed.furnitureIn, ed.furnitureBody, ed.eachOnFurniture = furnitureAt, bodyOf, eachOn -- (placement.luau)
     function ed.itemsInHand()
         for h in grabbed do
             local actor = bodyOf(h)

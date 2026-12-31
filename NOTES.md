@@ -390,6 +390,21 @@ is always false, so nothing is sent, and what arrives is dropped (`hearAll`). Th
 
 - `sync.luau`: our messages ride on the game's furniture request, at an empty cell in the sea; up to 5 on their way.
 - `motion.luau`: what is carried elsewhere is played back evenly from its timed places.
+- `cliffs.luau`, walls of tall cliffs: a tile two or more levels above a neighbour is drawn as one sheet from its
+  top down to the lowest ground (the piece stretched, a little wider for each level below), and an unstretched piece at
+  the foot of each run of the same piece. A piece's wall turns in at its lowest third: walls beside each other that ended
+  at their own feet left a gap there. The sheets are added without a context (0x146a660's fourth argument 0), so without
+  its test of what is in view: that goes by the unstretched piece, and took the wall away once its top left the picture. The game's own piece of that
+  tile is left out (draw record +0x14 = -1, set again before each drawing for some frames after a change). One piece a
+  level leaves strips of ground: each has the ground at its foot. The records (0x68 bytes, table at terrain+0x58) are
+  otherwise made anew a frame after the land; a change at once is written into them at once (else one frame without a
+  wall). Pieces are found by name in the model manager (`Cliff3C_0`).
+- `placement.luau`: furniture off the game's half-tile grid. The drop (0x137ddd0) takes the nearest cells and the body is
+  then put up to half a cell from their middle; what stands on something also has its place on it (+0x2d4, +0x2d8,
+  +0x2e0), which the game puts it back to each frame. Kept in `game.data.finePlaces`, given back to furniture made anew.
+- `edge_table.luau`: all 256 neighbour patterns from the pieces' own shapes; the same as the game's own choice on all
+  1770 raised tiles of a test island. Round corners: 31 (for 32), 147 (for 29). The game's height at the middle of a
+  round corner is that of the land below.
 - `items.luau`, `presents.luau`, `builds.luau`, `cliffs.luau`, `editterra.luau`, `villagers.luau`: furniture, things on
   the ground, buildings and bridges, land, villagers and players.
 - `points.luau`, `squares.luau`, `hands.luau`, `sounds.luau`: what others point at, in their color, with their face and

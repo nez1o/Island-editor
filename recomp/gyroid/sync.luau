@@ -36,6 +36,10 @@ return function(ed)
         return table.unpack(result, 2, result.n)
     end
 
+    function ed.isQuiet()
+        return quiet > 0
+    end
+
     -- ---- messages of ours --------------------------------------------------------------------------------------------
 
     -- A request's slot: its message's object at +0x78 (the 0x6c bytes of the message at + 0xc) and what handles its

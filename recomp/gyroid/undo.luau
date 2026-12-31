@@ -44,7 +44,7 @@ return function(ed)
         local key = keyOf(c)
         if not s.byKey[key] then
             s.byKey[key] = true
-            table.insert(s.cells, { cell = c, before = item })
+            table.insert(s.cells, { cell = c, before = item, stood = ed.finePlace(c) })
         end
     end
     function ed.grabbedItem(h, place) -- the hand takes this furniture, which is there: { cell, at, yaw }
@@ -104,7 +104,7 @@ return function(ed)
     local function close() -- the hand is empty: the step is over
         local s = open
         open = nil
-        local made = { cells = {}, moves = {}, records = {}, houses = {}, lands = {}, people = s.people }
+        local made = { cells = {}, fines = {}, moves = {}, records = {}, houses = {}, lands = {}, people = s.people }
         for idx, before in s.records do
             local after = ed.readRecord(idx)
             if after and not alike(before, after) then
@@ -129,8 +129,12 @@ return function(ed)
             if not same(c.before, c.after) then
                 table.insert(made.cells, c)
             end
+            local stands = ed.finePlace(c.cell) -- (how far from its cells' middle: placement.luau)
+            if (c.stood or stands) and not (c.stood and stands and alike(c.stood, stands) and same(c.before, c.after)) then
+                table.insert(made.fines, { cell = c.cell, before = c.stood, after = stands })
+            end
         end
-        if #made.cells + #made.records + #made.houses + #made.lands + #made.people == 0 then
+        if #made.cells + #made.fines + #made.records + #made.houses + #made.lands + #made.people == 0 then
             return
         end
         for _, g in s.grabs do
@@ -180,6 +184,9 @@ return function(ed)
             ok, problem = ed.swapCells(cells, moves)
         end
         if ok then
+            for _, f in s.fines do
+                ed.setFinePlace(f.cell, if back then f.before else f.after)
+            end
             working = true
             local went, why = pcall(function()
                 local lands = {}

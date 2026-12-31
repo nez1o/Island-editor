@@ -1,9 +1,10 @@
 -- Terraforming in the island editor (Island Editor's editor terraform mode): D-pad down switches it on and off. While
--- it's on the game sees no buttons (the sticks still move the cursor and the camera), + picks the tool (cliffs,
--- waterscaping, waterfall), A builds and Y takes away as paths are laid: hold and move to go on, each tile once a
+-- it's on the game sees no buttons (the sticks still move the cursor and the camera), + picks the tool (cliffs, their
+-- corners, waterscaping, waterfall), A builds and Y takes away as paths are laid: hold and move to go on, each tile once a
 -- stroke. Cliffs: A raises a tile a level and Y lowers it a level, stacking right on another cliff's edge too (a
 -- taller drop gets its lower walls from cliffs.luau), to level 4 with level-4 cliffs on; with the water tools A also
--- takes away when its stroke starts on water (the original's way).
+-- takes away when its stroke starts on water (the original's way). Corners: A makes a cliff's outer corner round, Y
+-- square again.
 -- Each tile gets the game's own land-making check (0x21e37a0 cliffs, 0x21e24dc water) as if the player stood beside
 -- it, then its apply (0x1293458) a frame or two later, as the tool's swing does; water is applied three times, as the
 -- water tool does. A cliff tile the tool can't change from beside it (a pit, level 4, a tile it said no to) changes at
@@ -22,7 +23,8 @@ return function(ed)
     local CLIFF_CHECK, WATER_CHECK, PREPARE, APPLY = 0x21e37a0, 0x21e24dc, 0x1292d64, 0x1293458
     local SAVE_GRID, W, H, TILE, ELEV = 0x116c50, 112, 96, 14, 12
     local LEVEL = 15 -- a cliff level's height
-    local TOOLS = { "Cliffs", "Waterscaping", "Waterfall" }
+    local TOOLS = { "Cliffs", "Cliff corners", "Waterscaping", "Waterfall" }
+    local CORNERS_TOOL, WATER_TOOL, FALL_TOOL = 2, 3, 4
     local A, B, Y, PLUS, DOWN = 0x1, 0x2, 0x8, 0x400, 0x8000
     local CELLS = { { -2.5, -2.5 }, { 2.5, -2.5 }, { -2.5, 2.5 }, { 2.5, 2.5 } } -- a tile's item cells, from its middle
     local STICKS = 0xff0000 -- the sticks' directions stay
@@ -196,6 +198,10 @@ return function(ed)
         if e < 0 or isWater(ht) or (j.down and e == 0) then
             return false
         end
+        local round = state.isRound(math.floor(tx / 10) - 16, math.floor(tz / 10) - 16)
+        if round then
+            ht = e * LEVEL
+        end
         if not j.down and e >= top then
             note("Cliffs can't go any higher")
             return false
@@ -205,7 +211,7 @@ return function(ed)
             note("Someone is standing there")
             return false
         end
-        local stand = if j.direct or others or blk == 0 then nil else sideAt(tx, tz, if j.down then ht - LEVEL else ht)
+        local stand = if j.direct or round or others or blk == 0 then nil else sideAt(tx, tz, if j.down then ht - LEVEL else ht)
         if stand then
             local py = ed.groundAt(tx + stand[1], tz + stand[2])
             if check(blk, tx, tz, if j.down then py else ht, tx + stand[1], tz + stand[2], false) ~= 2 then
@@ -231,6 +237,26 @@ return function(ed)
         print(`island editor: cliff {if j.down then "lowered" else "raised"} to level {if j.down then e else e + 2} at ({tx}, {tz})`)
         ed.fx("道造成煙：四角", if j.down then "道造成消失煙" else "道造成煙：四角", vector.create(tx, ht, tz), 0.7)
         return false
+    end
+
+    -- A cliff's outer corner made round, or square again
+    local function roundOff(j, tx, tz, ht)
+        local gx, gz = math.floor(tx / 10), math.floor(tz / 10)
+        ht = math.max(ht, elevation(tx, tz) * LEVEL)
+        if together() and state.someoneAt(gx, gz) then
+            note("Someone is standing there")
+            return
+        end
+        if not j.down and blocked(tx, tz) then
+            note("Something's in the way")
+            return
+        end
+        local why, changed = state.roundCorner(gx - 16, gz - 16, not j.down)
+        if changed then
+            ed.fx("道造成煙：四角", if j.down then "道造成煙：四角" else "道造成煙：角丸", vector.create(tx, ht, tz), 0.7)
+        elseif why and not j.dragged then
+            note("Only a cliff's outer corner can be round")
+        end
     end
 
     -- ---- water with others here -----------------------------------------------------------------------------------
@@ -433,6 +459,10 @@ return function(ed)
             end
             local tx, tz = tileMiddle(j.x), tileMiddle(j.z)
             local ht = ed.groundAt(tx, tz)
+            if j.round then
+                roundOff(j, tx, tz, ht)
+                continue
+            end
             if not j.water then
                 if cliff(j, blk, tx, tz, ht) then
                     return
@@ -472,21 +502,23 @@ return function(ed)
     local strokeKey = 0 -- A (build) or Y (take away)
     local strokeEnd, endX, endZ = -10, -1, -1
 
-    local function act(tx, tz)
+    local function act(tx, tz, dragged)
         local key = tx * 1000 + tz
         if done[key] then
             return
         end
         done[key] = true
         local x, z = tx * 10 + 5, tz * 10 + 5
-        if tool == 3 then
+        if tool == CORNERS_TOOL then
+            table.insert(jobs, { x = x, z = z, water = false, down = erase, round = true, dragged = dragged })
+        elseif tool == FALL_TOOL then
             if erase then
                 waterfallRemove(x, z)
             else
                 waterfall(x, z)
             end
         else
-            queue(x, z, tool >= 2, erase, 0)
+            queue(x, z, tool == WATER_TOOL, erase, 0)
         end
     end
 
@@ -519,7 +551,7 @@ return function(ed)
             return 0
         end
         if bit32.btest(pressed, PLUS) then
-            tool = tool % 3 + 1
+            tool = tool % #TOOLS + 1
             say(TOOLS[tool], tool)
             ed.fx(nil, "家具をつかむ", ed.cursor())
         end
@@ -535,7 +567,7 @@ return function(ed)
                     if not (ix == endX and iz == endZ and now - strokeEnd < 0.025) then
                         stroke, strokeKey, said = true, key, false
                         table.clear(done)
-                        erase = key == Y or (tool >= 2 and onWater(ix * 10 + 5, iz * 10 + 5))
+                        erase = key == Y or (tool >= WATER_TOOL and onWater(ix * 10 + 5, iz * 10 + 5))
                         lastX, lastZ = ix, iz
                         act(ix, iz)
                     end
@@ -543,11 +575,11 @@ return function(ed)
                     local dx, dz = ix - lastX, iz - lastZ
                     local n = math.max(math.abs(dx), math.abs(dz))
                     if n > 12 then
-                        act(ix, iz)
+                        act(ix, iz, true)
                     else
                         local hx, hz = if dx > 0 then n // 2 else -(n // 2), if dz > 0 then n // 2 else -(n // 2)
                         for k = 1, n do
-                            act(lastX + tdiv(dx * k + hx, n), lastZ + tdiv(dz * k + hz, n))
+                            act(lastX + tdiv(dx * k + hx, n), lastZ + tdiv(dz * k + hz, n), true)
                         end
                     end
                     lastX, lastZ = ix, iz

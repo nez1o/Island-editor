@@ -4,7 +4,7 @@
 -- update: 0x11ee4e0 writes a 3 x 3 block of tiles (its centre, and the neighbours flagged in the byte after the tiles:
 -- 0x120ac20), then 0x11ee6e0 (cliff models), 0x11eeba8 and 0x11eed50 (collision).
 -- Every terrain change also gets its raised tiles' missing walls (FixTerrainBlock), and a tile two or more levels
--- above a neighbour gets a wall piece for each level under its own (CliffLowerPieces, below).
+-- above a neighbour is drawn as one tall wall instead of its own piece (below).
 --
 -- Terrain grid: in the main save at +0x116c50, tiles at grid[1] + grid[2], 112 x 96 tiles of 14 bytes, index x * 96 + z,
 -- tile x = world x / 10 - 16; a tile is { u16 model, u16 variation, u8 angle, ..., u8 elevation @+12 }.
@@ -27,8 +27,11 @@ return function(state)
     local WRITE_MASK = 12 + 9 * TILE
     local WRITE_BIT = { [-1] = { [-1] = 0x20, [0] = 0x40, [1] = 0x80 }, [0] = { [-1] = 0x10, [1] = 0x01 },
         [1] = { [-1] = 0x08, [0] = 0x04, [1] = 0x02 } }
-    local CLIFF_MODELS = { [0] = true, [22] = true, [25] = true, [28] = true, [29] = true, [31] = true, [32] = true,
-        [33] = true, [34] = true, [37] = true, [40] = true }
+    local CLIFF_MODELS = { [0] = true, [147] = true } -- the land's pieces: flat, and the cliffs'
+    for model = 22, 41 do
+        CLIFF_MODELS[model] = true
+    end
+    local ROUND, SQUARE = { [32] = 31, [29] = 147 }, { [31] = 32, [147] = 29 } -- a corner's square piece and its round one
 
     local function ptr(at) -- (a value past 2^53 comes as a string: no address, 0)
         local v = if at == 0 then 0 else mem.read("u64", at)
@@ -85,6 +88,11 @@ return function(state)
         return base + first
     end
 
+    function state.ownIsland() -- this console has the save of the island it is on
+        local d = ptr(game.base + SAVE_ROOT)
+        return d ~= 0 and bit32.band(mem.read("u8", d + 0x453), 1) == 0
+    end
+
     local function terrainTiles()
         local d = ptr(game.base + SAVE_ROOT)
         if d == 0 or bit32.band(mem.read("u8", d + 0x453), 1) ~= 0 then
@@ -104,36 +112,9 @@ return function(state)
         return base + mem.read("u64", grid + 0x10)
     end
 
-    local function edgeFallback(mask)
-        local n, e, s, w = bit32.band(mask, 1) ~= 0, bit32.band(mask, 4) ~= 0, bit32.band(mask, 0x10) ~= 0, bit32.band(mask, 0x40) ~= 0
-        local sides = (if n then 1 else 0) + (if e then 1 else 0) + (if s then 1 else 0) + (if w then 1 else 0)
-        if sides == 0 then
-            if bit32.band(mask, 2) ~= 0 then return 40, 2 end
-            if bit32.band(mask, 8) ~= 0 then return 40, 1 end
-            if bit32.band(mask, 0x20) ~= 0 then return 40, 0 end
-            if bit32.band(mask, 0x80) ~= 0 then return 40, 3 end
-            return 0, 0
-        end
-        if sides == 1 then
-            return 37, if w then 0 elseif s then 1 elseif e then 2 else 3
-        end
-        if sides == 2 then
-            if n and s then return 28, 1 end
-            if e and w then return 28, 0 end
-            return 31, if n and e then 3 elseif e and s then 2 elseif s and w then 1 else 0
-        end
-        if sides == 3 then
-            return 25, if not w then 3 elseif not e then 1 elseif not n then 2 else 0
-        end
-        return 22, 0 -- a lone tile, as a normal build makes it
-    end
-
-    local function edgePiece(mask)
+    local function edgePiece(mask, was) -- (was: the tile's piece now; a round corner stays round)
         local piece = EDGE[mask + 1]
-        if piece[1] == 255 then
-            return edgeFallback(mask)
-        end
-        return piece[1], piece[2]
+        return if SQUARE[was] then ROUND[piece[1]] or piece[1] else piece[1], piece[2]
     end
 
     -- the game's 3 x 3 block (s16 cx, cz, x0, z0, x1, z1, then 9 tiles) and the update's arguments
@@ -486,7 +467,7 @@ return function(state)
                     mem.write("u8", o + ELEV, h)
                     local pieceModel, angle = 0, 0
                     if h > 0 then
-                        pieceModel, angle = edgePiece(mask)
+                        pieceModel, angle = edgePiece(mask, model)
                     end
                     if model ~= pieceModel then
                         mem.write("u16", o + 2, 0)
@@ -526,34 +507,153 @@ return function(state)
         return true
     end
 
+    function state.isRound(gx, gz) -- a round corner: the game's height at its middle is the land below it
+        local t = terrainTiles()
+        return t ~= nil and gx >= 0 and gz >= 0 and gx < W and gz < H
+            and SQUARE[mem.read("u16", t + (gx * H + gz) * TILE)] ~= nil
+    end
+
+    -- A cliff's corner made round, or square again (editterra.luau). -> why not, or nil when
+    -- it is as wanted now; whether it changed
+    function state.roundCorner(gx, gz, round)
+        local t = terrainTiles()
+        if not t or gx < 1 or gz < 1 or gx >= W - 1 or gz >= H - 1 then
+            return "no land there"
+        end
+        local model = mem.read("u16", t + (gx * H + gz) * TILE)
+        local other = if round then ROUND[model] else SQUARE[model]
+        if not other then
+            return if (if round then SQUARE else ROUND)[model] then nil else "no corner there"
+        end
+        local b = newBlock()
+        for i, v in { gx + 16, gz + 16, gx + 15, gz + 15, gx + 17, gz + 17 } do
+            mem.write("s16", b + (i - 1) * 2, v)
+        end
+        for k = 0, 8 do
+            mem.copy(b + 12 + k * TILE, t + ((gx + k % 3 - 1) * H + gz + k // 3 - 1) * TILE, TILE)
+        end
+        mem.write("u16", b + 12 + 4 * TILE, other)
+        mem.write("u8", b + WRITE_MASK, 0)
+        mem.write("u8", b + WRITE_MASK + 1, 0)
+        state.tfApplying = true
+        local ok, problem = pcall(state.landPut, b, false, false, if round then "CliffBreak" else "CliffMake")
+        state.tfApplying = false
+        table.insert(spare, b)
+        if not ok then
+            error(problem)
+        end
+        print(`cliffs: the corner at ({gx},{gz}) is {if round then "round" else "square"}`)
+        return nil, true
+    end
+
     -- ---- Walls under stacked cliffs (Island Editor's CliffLowerPieces) ---------------------------------------------
-    -- Each cliff piece model is one level (15) tall, so a tile two or more levels above a neighbour leaves a see-through
-    -- band under its wall. Such a tile gets one more piece per missing level, each the piece that level's own lower
-    -- neighbours call for (at level L only neighbours below L need a wall), so it meets the cliffs beside it. Which tiles
-    -- need them is worked out when the terrain changes (`walls`).
-    -- The game draws the cliffs in a job its render threads run together, 0x11fcb00(job): each takes tiles of the area
-    -- job+0xe0 (x0, z0) .. +0xf0 (x1, z1) (tile + 16) from the counter at +0xf8 and adds the piece the tile's draw record
-    -- (table at +0x108) calls for with 0x146a660(model manager, model, 3 x 4 transform, draw context, render thread 0..2,
-    -- 0, flag). The first thread into a run adds the walls in its area the same way once its share is done, so it costs
-    -- a few calls a frame, not one per piece. The game's model for a piece kind is read from the record of a tile of that
-    -- kind (any variation does). A piece sits at its tile's middle, at exactly level * 15, turned angle * 90.
-    local JOB, ADD, LEVEL_H, MAX_EXTRA = 0x11fcb00, 0x146a660, 15, 3
+    -- Each cliff piece is one level (15) tall, so a tile two or more levels above a neighbour leaves a see-through band
+    -- under its wall. One piece a level leaves a ledge at each: a piece has a strip of the ground at its foot, under a
+    -- round corner all of what is cut off, and its top stands out over the foot of the one above. So such a tile is drawn
+    -- in runs, as many levels as its lower neighbours ask for the same piece: that piece at the run's foot, and over it a
+    -- sheet, the piece again, a little wider and stretched from the top down to the lowest ground, wherever the run ends:
+    -- a piece's wall is flat for the upper 10 of its 15 and turns in below, so walls beside each other only meet when
+    -- they turn in alike (they ended at their own feet, with a gap at the side of the higher one). The foot closes the
+    -- sheet's side towards a wall of one level. The game's own piece of that tile is
+    -- left out. Which tiles, and with what, is worked out as
+    -- the terrain changes (`walls`).
+    -- The game draws the land from a record of each tile (table at job+0x108, *(terrain+0x58): +0x18 width, +0x1c depth,
+    -- +0x28 x, z of the first (tile + 16), +0x30 count, +0x38 records of 0x68 bytes: +0xc flags (4: flat ground), s8 +0x10
+    -- level, s32 +0x14 the number of its cliff piece's model (below 0: none), s8 +0x1c the way round). It makes them anew
+    -- a frame after the terrain changed: a frame with walls, cursor and land apart. A change at once is written into them
+    -- at once here.
+    -- They are drawn by a job its render threads run together, 0x11fcb00(job): each takes tiles of the area job+0xe0
+    -- (x0, z0) .. +0xf0 (x1, z1) from the counter at +0xf8 and adds the piece with 0x146a660(model manager, model, 3 x 4
+    -- transform, draw context, render thread 0..2, 0, flag). The first thread into a run adds the walls in its area the
+    -- same way once its share is done, so it costs a few calls a frame, not one per piece. A piece sits at its tile's
+    -- middle, at exactly level * 15, turned angle * 90. The manager's models: how many at +0x500, at +0x508 each 0x4a8
+    -- bytes with +0x18 -> +0xd8 -> the file's model, its name at +8.
+    -- ADD tests whether a piece is in the picture by its model's own size at its place, not as tall as it is drawn: a
+    -- sheet went once its top was out of the picture. Without a context it draws with no test.
+    local JOB, ADD, LEVEL_H = 0x11fcb00, 0x146a660, 15
+    local SHEET_WIDE, SHEET_MORE, SHEET_UNDER = 1.03, 0.01, 0.05 -- (wider, so that the foot's grass rim stays behind it)
     local RENDER, TLS_KEY, TLS_GET, CORE_NUMBER = 0x5131900, 0x4ab3508, 0x3f033a0, 0x3f033b0
     local ROT_C, ROT_S = { 1, 0, -1, 0 }, { 0, 1, 0, -1 } -- cos, sin of angle * 90 degrees
-    local walls, wallCount = {}, 0 -- tile index (x * H + z) -> { kind, angle, level, kind, ... }
-    local wallList = {} -- { tile index, its pieces, ... }: what the render threads read (a new one each change)
-    local pieceModels = {} -- piece kind -> the game's model number for it
-    local samples = {} -- piece kind -> a tile of that kind, to read the model number from
-    local wallsOn, tilesAt, learning, wallError = false, 0, false, false
+    local PIECE_NAMES = { [0] = "Base", [22] = "Cliff0A", [23] = "Cliff0A", [24] = "Cliff0A", [25] = "Cliff1A",
+        [26] = "Cliff1A", [27] = "Cliff1A", [28] = "Cliff2A", [29] = "Cliff2C", [30] = "Cliff3A", [31] = "Cliff3B",
+        [32] = "Cliff3C", [33] = "Cliff4A", [34] = "Cliff4B", [35] = "Cliff4C", [36] = "Cliff5A", [37] = "Cliff5B",
+        [38] = "Cliff6A", [39] = "Cliff6B", [40] = "Cliff7A", [147] = "Cliff2B" }
+    local FMDL, MODEL_SIZE, MOST_MODELS = 0x4c444d46, 0x4a8, 2000
+    local numbers, isPiece = nil, {} -- "Cliff3C_0" -> the model's number; number -> true for these pieces'
+    local walls, wallCount = {}, 0 -- tile index (x * H + z) -> { level of the tile, model, angle, top level, levels, ... }
+    local wallList = {} -- { tile index, its walls, ... }: what the render threads read (a new one each change)
+    local wallsOn, tilesAt, wallError = false, 0, false
     local dirty = nil -- "all", or the changed blocks { x0, z0, x1, z1 } to work out again
+    local slow = {} -- tiles whose change the game shows with its own rise or sink: { tile index, until when (frame) }
+    local SLOW_FRAMES = 180 -- (its own animation is over long before)
+    local lookUntil = 0 -- (frame) the game may make records anew until then
 
-    local function wallsOf(t, x, z) -- the pieces under tile (x, z), or nil
+    local function manager()
+        local root = ptr(game.base + RENDER)
+        return if root ~= 0 then ptr(root + 0xd0) else 0, root
+    end
+    local function learnNumbers()
+        local mgr = manager()
+        local count, models = if mgr ~= 0 then mem.read("u32", mgr + 0x500) else 0, if mgr ~= 0 then ptr(mgr + 0x508) else 0
+        if count == 0 or count > MOST_MODELS or models == 0 then
+            return false
+        end
+        local wanted, found = {}, {}
+        for _, name in PIECE_NAMES do
+            wanted[name] = true
+        end
+        for i = 0, count - 1 do
+            local shown = ptr(models + i * MODEL_SIZE + 0x18)
+            local model = if shown ~= 0 then ptr(shown + 0xd8) else 0
+            if model ~= 0 and mem.read("u32", model) == FMDL then
+                local at = ptr(model + 8)
+                local long = if at ~= 0 then mem.read("u16", at) else 0
+                if long >= 6 and long <= 9 then
+                    local c = {}
+                    for k = 1, long do
+                        c[k] = string.char(mem.read("u8", at + 1 + k))
+                    end
+                    local name = table.concat(c)
+                    if wanted[string.sub(name, 1, -3)] then
+                        found[name] = i
+                        isPiece[i] = true
+                    end
+                end
+            end
+        end
+        for name in wanted do
+            if not found[name .. "_0"] then
+                return false
+            end
+        end
+        numbers = found
+        return true
+    end
+    local function numberOf(kind, variation)
+        local name = PIECE_NAMES[kind]
+        return if name then numbers[name .. "_" .. variation] or numbers[name .. "_0"] else nil
+    end
+
+    local function recordsOf(rt) -- -> a function: the record of tile x, z, or nil
+        local rx, rz = mem.read("s32", rt + 0x28) - 16, mem.read("s32", rt + 0x2c) - 16
+        local rw, rd = mem.read("s32", rt + 0x18), mem.read("s32", rt + 0x1c)
+        local rn, records = mem.read("u32", rt + 0x30), ptr(rt + 0x38)
+        return function(x, z)
+            local dx, dz = x - rx, z - rz
+            local i = dx + dz * rw
+            return if records ~= 0 and dx >= 0 and dz >= 0 and dx < rw and dz < rd and i < rn then records + i * 0x68 else nil
+        end
+    end
+    local function liveRecords()
+        local terrain = liveTerrain()
+        local rt = if terrain ~= 0 then ptr(terrain + 0x58) else 0
+        return if rt ~= 0 then recordsOf(rt) else nil
+    end
+
+    local function wallsOf(t, x, z) -- what tile (x, z) is drawn with instead of its own piece, or nil
         local p = t + (x * H + z) * TILE
         local h, kind = mem.read("u8", p + ELEV), mem.read("u16", p)
-        if kind ~= 0 and CLIFF_MODELS[kind] and not samples[kind] then
-            samples[kind] = x * H + z
-        end
-        if h < 2 or kind == 0 or not CLIFF_MODELS[kind] then
+        if h < 1 or h > MAX_LEVEL or kind == 0 or not CLIFF_MODELS[kind] then
             return nil
         end
         local around = {}
@@ -561,27 +661,66 @@ return function(state)
             local nx, nz = x + NX[i], z + NZ[i]
             around[i] = if nx < 0 or nz < 0 or nx >= W or nz >= H then 0 else mem.read("u8", t + (nx * H + nz) * TILE + ELEV)
         end
-        local list = nil
-        for level = h - 1, math.max(1, h - MAX_EXTRA), -1 do
+        local variation = mem.read("u16", p + 2)
+        local runs, last = {}, nil -- { piece, angle, its highest level, how many }
+        for level = h, 1, -1 do
             local mask = 0
             for i = 1, 8 do
                 if around[i] < level then
                     mask = bit32.bor(mask, bit32.lshift(1, i - 1))
                 end
             end
-            if mask == 0 then
+            local piece, angle = edgePiece(mask, kind)
+            if piece == 0 then
                 break -- nothing lower at this level, nor below
             end
-            local pieceModel, angle = edgePiece(mask)
-            list = list or {}
-            table.insert(list, pieceModel)
-            table.insert(list, angle)
-            table.insert(list, level)
+            if last == piece * 4 + angle then
+                runs[#runs][4] += 1
+            else
+                table.insert(runs, { piece, angle, level, 1 })
+                last = piece * 4 + angle
+            end
+        end
+        -- one level, with the piece the tile has: as the game draws it
+        if #runs == 0 or #runs == 1 and runs[1][4] == 1 and runs[1][1] == kind then
+            return nil
+        end
+        local list, roundAbove = { h }, false -- after the level, for each piece: model, angle, height, its scales
+        for k, run in runs do
+            local model, round = numberOf(run[1], variation), SQUARE[run[1]] ~= nil
+            local foot = run[3] - run[4] + 1
+            local top = if roundAbove and not round then run[3] else h -- (over a round corner's ledge it can't go on up)
+            local n = #list
+            if model then
+                list[n + 1], list[n + 2], list[n + 3], list[n + 4], list[n + 5] = model, run[2], foot * LEVEL_H, 1, 1
+                if top > foot then
+                    local high = top * LEVEL_H - SHEET_UNDER * k
+                    list[n + 6], list[n + 7], list[n + 8] = model, run[2], high
+                    list[n + 9], list[n + 10] = SHEET_WIDE + SHEET_MORE * k, high / LEVEL_H
+                end
+            end
+            roundAbove = roundAbove or round
         end
         return list
     end
 
-    local function workOut(t, x0, z0, x1, z1)
+    local function showOwn(i, rec) -- the game's own piece of a tile again
+        local p = tilesAt + i * TILE
+        if rec and mem.read("s32", rec + 0x14) < 0 then
+            mem.write("s32", rec + 0x14, numberOf(mem.read("u16", p), mem.read("u16", p + 2)) or -1)
+        end
+    end
+    local function leaveOut(recordAt) -- the game's own pieces of the tiles drawn as walls
+        for k = 1, #wallList, 2 do
+            local i = wallList[k]
+            local rec = recordAt(i // H, i % H)
+            if rec and mem.read("s32", rec + 0x14) >= 0 and mem.read("s8", rec + 0x10) == wallList[k + 1][1] then
+                mem.write("s32", rec + 0x14, -1)
+            end
+        end
+    end
+
+    local function workOut(t, x0, z0, x1, z1, recordAt)
         for x = math.max(0, x0), math.min(W - 1, x1) do
             for z = math.max(0, z0), math.min(H - 1, z1) do
                 local i = x * H + z
@@ -590,54 +729,83 @@ return function(state)
                     wallCount += 1
                 elseif walls[i] and not list then
                     wallCount -= 1
+                    showOwn(i, recordAt(x, z))
                 end
                 walls[i] = list
             end
         end
     end
 
+    local function forgetWalls(t)
+        wallsOn = false
+        tilesAt, walls, wallList, wallCount, dirty, numbers, isPiece = t, {}, {}, 0, if t ~= 0 then "all" else nil, nil, {}
+        table.clear(slow)
+    end
     local function wallsTick()
         local t = if editorMapStage() then terrainTiles() else nil
         if not t then
-            wallsOn = false
             if tilesAt ~= 0 then -- (left the island: its pieces' models may go)
-                tilesAt, walls, wallList, wallCount, pieceModels, samples, dirty = 0, {}, {}, 0, {}, {}, nil
+                forgetWalls(0)
             end
             return
         end
         if t ~= tilesAt then
-            wallsOn = false
-            tilesAt, walls, wallList, wallCount, pieceModels, samples, dirty = t, {}, {}, 0, {}, {}, "all"
+            forgetWalls(t)
         end
-        local changed = dirty ~= nil
+        if not dirty then
+            return
+        end
+        local recordAt = liveRecords()
+        if not recordAt or not numbers and not learnNumbers() then
+            return
+        end
+        for k = #slow, 1, -1 do
+            local i = slow[k][1]
+            local rec = recordAt(i // H, i % H)
+            if frame > slow[k][2] or not rec or mem.read("s8", rec + 0x10) == mem.read("u8", t + i * TILE + ELEV) then
+                table.remove(slow, k)
+            end
+        end
+        if #slow > 0 then
+            return -- (the walls change with the land)
+        end
         if dirty == "all" then
-            workOut(t, 0, 0, W - 1, H - 1)
-        elseif dirty then
+            workOut(t, 0, 0, W - 1, H - 1, recordAt)
+        else
             for _, b in dirty do
-                workOut(t, b[1] - 1, b[2] - 1, b[3] + 1, b[4] + 1) -- (a tile's walls hang on the tiles around it)
+                workOut(t, b[1] - 1, b[2] - 1, b[3] + 1, b[4] + 1, recordAt) -- (a tile's walls hang on the tiles around it)
             end
         end
         dirty = nil
-        if changed then
-            local list = {}
-            for i, pieces in walls do
-                table.insert(list, i)
-                table.insert(list, pieces)
-            end
-            wallList = list
+        local list = {}
+        for i, pieces in walls do
+            table.insert(list, i)
+            table.insert(list, pieces)
         end
-        if changed or learning then
-            learning = false
-            for k = 2, #wallList, 2 do
-                local pieces = wallList[k]
-                for j = 1, #pieces, 3 do
-                    if not pieceModels[pieces[j]] then
-                        learning = true
-                    end
+        wallList, wallsOn, lookUntil = list, wallCount > 0, frame + 8
+        leaveOut(recordAt)
+    end
+
+    -- A change at once, right after the game's update: into the records as the game will have them a frame later
+    local function writeRecords(x0, z0, x1, z1)
+        local t, recordAt = terrainTiles(), liveRecords()
+        if not t or not recordAt or not numbers then
+            return
+        end
+        for x = math.max(0, x0), math.min(W - 1, x1) do
+            for z = math.max(0, z0), math.min(H - 1, z1) do
+                local rec, p = recordAt(x, z), t + (x * H + z) * TILE
+                local kind = mem.read("u16", p)
+                local now = if rec then mem.read("s32", rec + 0x14) else 0
+                if rec and CLIFF_MODELS[kind] and (now < 0 and walls[x * H + z] or isPiece[now]) then
+                    mem.write("u8", rec + 0x10, mem.read("u8", p + ELEV))
+                    mem.write("s32", rec + 0x14, numberOf(kind, mem.read("u16", p + 2)) or now)
+                    mem.write("u8", rec + 0x1c, mem.read("u8", p + 4))
+                    local flags = mem.read("u32", rec + 0xc)
+                    mem.write("u32", rec + 0xc, if kind == 0 then bit32.bor(flags, 4) else bit32.band(flags, bit32.bnot(4)))
                 end
             end
         end
-        wallsOn = wallCount > 0
     end
 
     local function renderThread() -- the number 0..2 the job works out for the thread it runs on
@@ -647,36 +815,13 @@ return function(state)
     end
 
     local function addWalls(job)
-        local t, list = tilesAt, wallList
-        local root = mem.read("u64", game.base + RENDER)
-        local mgr = if root ~= 0 then mem.read("u64", root + 0xd0) else 0
+        local list = wallList
+        local mgr, root = manager()
         local rt = mem.read("u64", job + 0x108)
-        if t == 0 or mgr == 0 or rt == 0 then
+        if mgr == 0 or rt == 0 then
             return
         end
-        -- The draw records: +0x18 width, +0x1c depth, +0x28 x, z of the first (tile + 16), +0x30 count, +0x38 records of
-        -- 0x68 bytes: +0xc flags, +0x14 model numbers (cliff piece, path).
-        local rx, rz = mem.read("s32", rt + 0x28) - 16, mem.read("s32", rt + 0x2c) - 16
-        local rw, rd = mem.read("s32", rt + 0x18), mem.read("s32", rt + 0x1c)
-        local rn, records = mem.read("u32", rt + 0x30), mem.read("u64", rt + 0x38)
-        local function recordAt(x, z)
-            local dx, dz = x - rx, z - rz
-            local i = dx + dz * rw
-            return if dx >= 0 and dz >= 0 and dx < rw and dz < rd and i < rn then records + i * 0x68 else nil
-        end
-        if learning then
-            for kind, i in samples do
-                if not pieceModels[kind] then
-                    local rec = recordAt(i // H, i % H)
-                    if mem.read("u16", t + i * TILE) ~= kind then
-                        samples[kind] = nil -- (that tile changed: look again)
-                        dirty = "all"
-                    elseif rec and mem.read("s32", rec + 0x14) >= 0 then
-                        pieceModels[kind] = mem.read("s32", rec + 0x14)
-                    end
-                end
-            end
-        end
+        local recordAt = recordsOf(rt)
         local count, models = mem.read("u32", mgr + 0x500), mem.read("u64", mgr + 0x508)
         local context = mem.read("u64", root + 0x58)
         if context ~= 0 then
@@ -686,7 +831,6 @@ return function(state)
         local x1, z1 = mem.read("s32", job + 0xf0) - 16, mem.read("s32", job + 0xf4) - 16
         local thread = renderThread()
         local xf = mem.temp(48)
-        mem.write("f32", xf + 20, 1)
         for k = 1, #list, 2 do
             local i = list[k]
             local x, z = i // H, i % H
@@ -696,17 +840,18 @@ return function(state)
                 local pieces = list[k + 1]
                 mem.write("f32", xf + 12, (x + 16) * 10 + 5)
                 mem.write("f32", xf + 44, (z + 16) * 10 + 5)
-                for j = 1, #pieces, 3 do
-                    local m = pieceModels[pieces[j]]
-                    if m and m < count then
-                        local a = pieces[j + 1] % 4 + 1
-                        local c, s = ROT_C[a], ROT_S[a]
+                for j = 2, #pieces, 5 do
+                    local m, a = pieces[j], pieces[j + 1] % 4 + 1
+                    if m < count then
+                        local wide, tall = pieces[j + 3], pieces[j + 4]
+                        local c, s = ROT_C[a] * wide, ROT_S[a] * wide
                         mem.write("f32", xf + 0, c)
                         mem.write("f32", xf + 8, s)
+                        mem.write("f32", xf + 20, tall)
+                        mem.write("f32", xf + 28, pieces[j + 2])
                         mem.write("f32", xf + 32, -s)
                         mem.write("f32", xf + 40, c)
-                        mem.write("f32", xf + 28, pieces[j + 2] * LEVEL_H)
-                        game.call(game.base + ADD, "v(ppppupu)", mgr, models + m * 0x4a8, xf, context, thread, 0, flag)
+                        game.call(game.base + ADD, "v(ppppupu)", mgr, models + m * MODEL_SIZE, xf, if tall == 1 then context else 0, thread, 0, flag)
                     end
                 end
             end
@@ -715,8 +860,16 @@ return function(state)
 
     local running = {} -- job -> true from when the first thread of its run comes in until one is done
     game.hook(game.base + JOB, "v(p)", function(original, job)
-        if wallsOn and mem.read("u32", job + 0xf8) == 0 then
-            running[job] = true
+        if mem.read("u32", job + 0xf8) == 0 then
+            if #slow > 0 then -- (the game's rise or sink may be over with this very frame)
+                pcall(wallsTick)
+            end
+            if wallsOn then
+                running[job] = true
+                if frame < lookUntil or frame % 16 == 0 then
+                    pcall(function() leaveOut(recordsOf(mem.read("u64", job + 0x108))) end)
+                end
+            end
         end
         original(job)
         if running[job] then
@@ -770,7 +923,8 @@ return function(state)
                 table.insert(dirty, { math.min(bx0, bx1), math.min(bz0, bz1), math.max(bx0, bx1), math.max(bz0, bz1) })
             end
         end
-        if a ~= 0 and (state.on("cliffStack") or state.tfApplying) and editorMapStage() then
+        if a ~= 0 and not quiet and (state.on("cliffStack") or state.tfApplying) and editorMapStage() then -- (put back, or
+            -- another player's: finished as it comes; the land around may still be on its way)
             local b = mem.read("u64", a + 24)
             local t = terrainTiles()
             if b ~= 0 and t and mem.read("u32", a + 32) == 1 then
@@ -812,7 +966,36 @@ return function(state)
                 end
             end
         end
-        return original(prev, a)
+        local r = original(prev, a)
+        if a ~= 0 and editorMapStage() then
+            local b = mem.read("u64", a + 24)
+            if type(b) == "number" and b ~= 0 then
+                local bx0, bx1 = mem.read("s16", b + 4) - 16, mem.read("s16", b + 8) - 16
+                local bz0, bz1 = mem.read("s16", b + 6) - 16, mem.read("s16", b + 10) - 16
+                bx0, bx1, bz0, bz1 = math.min(bx0, bx1), math.max(bx0, bx1), math.min(bz0, bz1), math.max(bz0, bz1)
+                if mem.read("u8", a + 36) == 0 then
+                    local ok, problem = pcall(function()
+                        writeRecords(bx0, bz0, bx1, bz1)
+                        wallsTick()
+                    end)
+                    if not ok and not wallError then
+                        wallError = true
+                        print(`cliffs: walls: {problem}`)
+                    end
+                else
+                    table.insert(slow, { (mem.read("s16", b) - 16) * H + mem.read("s16", b + 2) - 16, frame + SLOW_FRAMES })
+                end
+            end
+        end
+        return r
+    end)
+    game.onUnload(function() -- the game draws all of its own again
+        local recordAt = if tilesAt ~= 0 and numbers and editorMapStage() and terrainTiles() == tilesAt then liveRecords() else nil
+        if recordAt then
+            for i in walls do
+                showOwn(i, recordAt(i // H, i % H))
+            end
+        end
     end)
 
     return {

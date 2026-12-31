@@ -2,6 +2,24 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
+## 1.7 (2026-12-31)
+
+Download: [Island Editor v1.7](https://github.com/nez1o/Island-editor/releases/tag/v1.7), one file for each platform.
+
+Island editor:
+- New in the Camera & cursor panel (hold L, press X), Placement: put furniture down in steps of a whole tile, half a
+  tile (the game's own, as before), a quarter, an eighth, or anywhere. It stays there: turned, undone and redone, with
+  what stands on it, and when the island is loaded again. The save has only the game's half tiles, so without the mod
+  it stands at the nearest one; pushed or turned by the player on foot it goes back to that too.
+- New terraforming tool, Cliff corners (+ picks it, after Cliffs): A makes a cliff's outer corner round, Y (PC: right
+  click) square again. The walls of a stack follow it down. Undo and other players' consoles have it too.
+- Raising and lowering cliffs no longer flickers: the land, its walls and the square change in the same picture.
+- Tall cliffs have one smooth wall from top to bottom, without strips of ground at each level.
+- Fixed: a dark gap where a tall cliff met a lower one, from a wrong or missing corner piece. New corners are square, as
+  the game makes them; before, some came out round.
+- Fixed: after undo or redo of cliffs a tile in the middle could turn into a corner piece.
+- Fixed: some cliff shapes couldn't be raised or lowered.
+
 ## 1.6 (2026-12-30)
 
 Download: [Island Editor v1.6](https://github.com/nez1o/Island-editor/releases/tag/v1.6), one file for each platform.
