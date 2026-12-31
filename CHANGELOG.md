@@ -2,6 +2,28 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
+## 1.5 (2026-12-30)
+
+Download: [Island Editor v1.5](https://github.com/nez1o/Island-editor/releases/tag/v1.5), one file for each platform.
+
+Island editor:
+- Undo and redo for everything you change: hold L and press ZL to undo, ZR to redo (keyboard: Q + Z, Q + C), or use the
+  two rows in the Camera & cursor panel. Furniture, fences and what lies or grows on the ground; buildings, bridges and
+  inclines (placed, removed, moved, turned, their looks, a house's exterior); cliffs and water (a stroke at a time);
+  villagers you moved. 100 steps back, until you leave the island.
+- L alone still goes between the lower item and the one on top; it does so when you let go of it.
+- The item list no longer offers 18 items that can't be seen on the island (seats of the game's shops, mostly).
+- 118 items that were blank in the item list now have a picture, and those the game has no name for have one. The new
+  names are this mod's own and in English only.
+- PC, mouse option on: the item list's scroll bar can be dragged with the left button; pressing beside the knob goes
+  straight there.
+- PC, mouse: in every menu that has the game's hand (NookPhone and its apps, pockets, answers in a talk and so on) the
+  hand now goes where the mouse goes, as in the item list. While it carries an item it moves from slot to slot.
+- Something new from the item list now makes the sound of furniture put down.
+- Fixed: all sound stopped for a second or two at each switch of the terraforming tool (the note at the top did it).
+- Fixed: with fast terraforming on, filling a hole with the shovel was sped up too, and you ran much too fast for up to
+  10 seconds after terraforming.
+
 ## 1.4 (2026-12-29)
 
 Download: [Island Editor v1.4](https://github.com/nez1o/Island-editor/releases/tag/v1.4), one file for each platform.

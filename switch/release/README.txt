@@ -1,4 +1,4 @@
-Gyroid (Lua) for the Switch - v1.4
+Gyroid (Lua) for the Switch - v1.5
 Animal Crossing: New Horizons 3.0.3 only.
 
 Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a
@@ -17,6 +17,22 @@ EMULATORS (EDEN, RYUJINX)
 1. Copy the "Gyroid Lua" folder into the game's mod folder
    (Eden: right-click the game > Open Mod Data Location).
 2. Turn Island Editor's mod off.
+
+NEW IN v1.5
+(Tried in the PC versions of the mod; on the Switch only its start was tested,
+in an emulator.)
+- Island editor: undo and redo for everything you change. Hold L and press ZL to
+  undo, ZR to redo: furniture, fences, buildings, bridges, inclines, house
+  exteriors, cliffs, water, waterfalls and villagers you moved. 100 steps, until
+  you leave the island.
+- Island editor: 118 items that were blank in the item list have a picture, and
+  those without a name have one (in English). 18 items that can't be seen on the
+  island are no longer offered.
+- Island editor: something new from the item list makes the sound of furniture
+  put down.
+- Fixed: all sound stopped for a moment at each switch of the terraforming tool.
+- Fixed: with fast terraforming on, filling a hole with the shovel was sped up
+  too, and you ran much too fast for a while after terraforming.
 
 NEW IN v1.4
 (Played on a real Switch, in the author's own build of the same code. Not yet
