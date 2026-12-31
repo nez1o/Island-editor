@@ -13,16 +13,22 @@
 --            before that, the move is scaled (not the snap to the middle of a square when the stick is let go).
 --   Placement  1 tile, 1/2 (the game's own), 1/4, 1/8 or Anywhere: the steps furniture is put down in (placement.luau).
 --   Mouse movement  On / Off: the mouse moves the cursor (mouse.luau; the same switch as in Gyroid's menu).
---   Reset    the game's view: 100%, its angle, facing north.
+--   Reset    the game's view: 100%, its angle, facing north. The mouse's right button clicked twice does it too.
 --   Undo, Redo  the last furniture change, taken back or done again (undo.luau).
+--   Help guide  every button, page by page (guide.luau).
 -- How: the editor camera's delegate (0x7cfa20, hooked in homemenu.luau) fills the camera's settings each frame: the
 -- pitch at +0 (a u32 of a whole turn), the yaw at +4, the distance at +0x20 (5 at the game's zoom). Before it runs, the
 -- turn it adds to the yaw is CameraGame +0x315d4, which the editor's cursor also follows (up stays away from you);
 -- after it, Zoom and Angle change the distance and pitch it gave, so nothing of the game's is kept. The turn is put
 -- back to north as the editor closes. Settings are kept: editorZoom, editorAngle (0: the game's), editorCamera,
 -- editorCursorSpeed.
+-- The fog: the sky effect that sets it (0x156e7e0) lets it start and end as far from the camera as the nearest and
+-- furthest corner of a box of the flat world, which lies north of what the camera looks at (0x156f690: out, the box's size,
+-- its place from there, the camera, whether the place is the world's instead; the two distances back). The game's camera
+-- always looks north. Turned to the south, ours stood in that box and all was fog: there it is measured from where the
+-- camera would be facing north, so the fog is as far off as the game has it, whichever way it looks.
 local screen = require("@acnh/screen")
-local pill = require("./pill")
+local paper = require("./paper")
 
 local CAMERA_VTABLE, TURN = 0x4820860, 0x315d4
 local PITCH, DISTANCE = 0x0, 0x20 -- in the settings the delegate fills
@@ -35,6 +41,7 @@ local ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, ZOOM_RATE = 40, 200, 10, 1.7 -- percent; th
 local ANGLE_MIN, ANGLE_MAX, ANGLE_STEP, TOP_DOWN, GAME_ANGLE = 10, 85, 5, 89.5, 50 -- degrees
 local SPEED_MIN, SPEED_MAX, SPEED_STEP = 50, 300, 25 -- the cursor's, percent
 local CURSOR, PREVIOUS, AFTER_MOVE = 0xa3c, 0xa30, 0x13ce4e0 -- in the editor's layout; what its cursor's move calls
+local FOG_RANGE, CAMERA_POS, CAMERA_AT, CAMERA_SIZE = 0x156f690, 0x38, 0x44, 0x50 -- (the camera: agl's, Vec3f)
 local MOVING = 0.25 -- the left stick pushed over this: the cursor moves (else the game puts it in its square's middle)
 
 local A, B, X, L = 0x1, 0x2, 0x4, 0x40
@@ -45,22 +52,18 @@ local WHEEL_ZOOM = 1.1 -- a notch of the wheel
 local UP, DOWN, LEFT, RIGHT = 0x22000, 0x88000, 0x11000, 0x44000 -- the D-pad's or the left stick's
 local NAV_FIRST, NAV_REPEAT = 0.35, 0.09
 local STICK_ZOOMS = game.captureMouse ~= nil -- (only the PC versions give mods the mouse)
-local HINT_AFTER = 1.5 -- seconds into the first editor of a session: the pill that says how to open the panel
 local TITLE = "Camera & cursor"
-local HINT = if game.captureMouse then "Hold L and press X (keyboard: Q + X) for camera and cursor options"
-    else "Hold L and press X for camera and cursor options"
 
--- the panel: Gyroid's menu's look (menu.luau), small, at the left under the editor's D-pad guide
+-- the panel: a sheet of paper as Gyroid's menu (menu.luau), small, at the left under the editor's D-pad guide
 local S = 1.5
-local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 36 * S, 48 * S, 6 * S, 30 * S, 34 * S
-local RADIUS, BORDER = 18 * S, 2 * S
-local ROWS = if game.captureMouse then 9 else 8 -- (the mouse's only where the runtime gives mods the mouse)
+local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 33 * S, 48 * S, 6 * S, 30 * S, 34 * S
+local BORDER = 2 * S
+local ROWS = if game.captureMouse then 10 else 9 -- (the mouse's only where the runtime gives mods the mouse)
 local PH = HEAD + PAD + ROWS * ROW + PAD + HELP + FOOT
 local CX, CY = -960 + 40 * S + PW / 2, 540 - 360 - PH / 2
 local C = {
-    border = { 150, 116, 74 }, bg = { 250, 244, 226 }, header = { 98, 184, 104 }, title = { 255, 255, 255 },
-    text = { 114, 90, 62 }, dim = { 160, 138, 106 }, select = { 255, 226, 100 }, selectEdge = { 242, 192, 58 },
-    line = { 236, 226, 200 }, value = { 242, 140, 66 }, arrow = { 255, 226, 190 }, footer = { 242, 232, 206 },
+    header = { 98, 184, 104 }, title = { 255, 255, 255 }, text = paper.colors.text, dim = paper.colors.dim,
+    select = paper.colors.select, value = { 242, 140, 66 }, arrow = { 255, 226, 190 },
     key = { 114, 90, 62 }, white = { 255, 255, 255 },
 }
 
@@ -104,7 +107,7 @@ return function(state, ed)
     local camera, written, homing = 0, false, false
 
     local function menuUp() -- a menu is open over the editor: the view stays as it is
-        return ed.menuOver() or ed.menuOpen or ed.cameraOpen or ed.spawnBusy()
+        return ed.menuOver() or ed.menuOpen or ed.cameraOpen or ed.guideOpen or ed.spawnBusy()
     end
 
     local dragged = 0 -- turns the mouse asked for that the camera has not made yet: it glides after, also once let go
@@ -197,6 +200,22 @@ return function(state, ed)
         end
     end
 
+    local north = mem.alloc(CAMERA_SIZE) -- the camera as the fog has it: facing north, else the same
+    game.hook(game.base + FOG_RANGE, "V(ppppu)", function(original, out, size, place, cam, fixed)
+        if cam ~= 0 and fixed % 2 == 0 and ed.layout() ~= 0 and ed.map() then
+            local x, y, z = mem.read("f32", cam + CAMERA_POS), mem.read("f32", cam + CAMERA_POS + 4), mem.read("f32", cam + CAMERA_POS + 8)
+            local ax, az = mem.read("f32", cam + CAMERA_AT), mem.read("f32", cam + CAMERA_AT + 8)
+            local dx, dz = x - ax, z - az
+            for k = 0, CAMERA_SIZE - 8, 8 do
+                mem.write("u64", north + k, mem.read("u64", cam + k))
+            end
+            mem.write("f32", north + CAMERA_POS, ax)
+            mem.write("f32", north + CAMERA_POS + 8, az + math.sqrt(dx * dx + dz * dz))
+            cam = north
+        end
+        return original(out, size, place, cam, fixed)
+    end)
+
     -- ---- the panel ---------------------------------------------------------------------------------------------------
 
     local function setZoom(z)
@@ -253,6 +272,12 @@ return function(state, ed)
         return original(layout)
     end)
 
+    function ed.resetCamera()
+        setZoom(100)
+        state.set("editorAngle", 0)
+        dragged, homing = 0, true
+    end
+
     local rows = {
         {
             label = "Zoom", help = if STICK_ZOOMS then "Also: the mouse wheel, or the right stick." else "How close the camera is.",
@@ -283,11 +308,7 @@ return function(state, ed)
         },
         {
             label = "Reset camera", help = "The game's own view, facing north.",
-            press = function()
-                setZoom(100)
-                state.set("editorAngle", 0)
-                homing = true
-            end,
+            press = function() ed.resetCamera() end,
         },
         {
             label = "Undo", help = "Takes back your last change.",
@@ -297,13 +318,17 @@ return function(state, ed)
             label = "Redo", help = "Does again what you took back.",
             press = function() ed.redo() end,
         },
+        {
+            label = "Help guide", help = "What every button does.",
+            press = function() ed.openGuide() end,
+        },
     }
 
     if game.captureMouse then -- before "Reset camera"
         local function toggle()
             state.set("editorMouse", not state.value("editorMouse"))
         end
-        table.insert(rows, #rows - 2, {
+        table.insert(rows, #rows - 3, {
             label = "Mouse movement", help = "The mouse moves the cursor and clicks.",
             text = function() return if state.value("editorMouse") then "On" else "Off" end,
             change = toggle, press = toggle,
@@ -313,15 +338,12 @@ return function(state, ed)
     local sel = 1
     local function build(root)
         local g = root:group({ x = CX, y = CY })
-        g:panel({ width = PW, height = PH, radius = RADIUS, color = C.border })
-        g:panel({ width = PW - 2 * BORDER, height = PH - 2 * BORDER, radius = RADIUS - BORDER, color = C.bg })
-
-        -- header: the rounded top, then square to its foot
-        local inner = PW - 2 * BORDER
-        local hx, hy = at(BORDER, BORDER, inner, 2 * RADIUS)
-        g:panel({ x = hx, y = hy, width = inner, height = 2 * RADIUS, radius = RADIUS - BORDER, color = C.header })
-        local bx, by = at(BORDER, RADIUS, inner, HEAD - RADIUS)
-        g:rect({ x = bx, y = by, width = inner, height = HEAD - RADIUS, color = C.header })
+        paper.sheet(g, PW, PH)
+        -- header: a green piece stuck on, a little wider than the sheet
+        local hx, hy = at(-5 * S, 4 * S, PW + 10 * S, HEAD - 6 * S)
+        paper.piece(g, "head", { x = hx, y = hy, width = PW + 10 * S, height = HEAD - 6 * S, color = C.header })
+        paper.piece(g, "tape", { x = -PW / 2 + 6 * S, y = PH / 2 - 4 * S, width = 62 * S, height = 17 * S, rotate = 38, color = paper.colors.tape })
+        paper.piece(g, "flower", { x = PW / 2 - 24 * S, y = PH / 2 - HEAD / 2 - 1 * S, width = 44 * S, height = 44 * S, rotate = -12 })
         local tx, ty = at(22 * S, 0, 300 * S, HEAD)
         g:text(TITLE, { x = tx, y = ty, width = 300 * S, size = 38, align = "left", color = C.title })
 
@@ -331,20 +353,18 @@ return function(state, ed)
             local top = HEAD + PAD + (i - 1) * ROW
             local isSel = function() return sel == i end
             local rx, ry = at(rowLeft, top + 2 * S, rowWidth, ROW - 4 * S)
-            g:panel({ x = rx, y = ry, width = rowWidth, height = ROW - 4 * S, radius = 12 * S, color = C.selectEdge, visible = isSel })
-            g:panel({ x = rx, y = ry, width = rowWidth - 2 * BORDER, height = ROW - 4 * S - 2 * BORDER, radius = 12 * S - BORDER,
-                color = C.select, visible = isSel })
+            paper.piece(g, "strip", { x = rx, y = ry, width = rowWidth, height = ROW - 4 * S, color = C.select, visible = isSel })
             if i < #rows then
                 local lx, ly = at(20 * S, top + ROW - 1, PW - 40 * S, 2)
-                g:rect({ x = lx, y = ly, width = PW - 40 * S, height = 2, color = C.line,
+                paper.line(g, { x = lx, y = ly, width = PW - 40 * S,
                     visible = function() return sel ~= i and sel ~= i + 1 end })
             end
             local nx, ny = at(22 * S, top, 170 * S, ROW)
             g:text(row.label, { x = nx, y = ny, width = 170 * S, size = 30, align = "left", color = C.text })
             if row.text then
-                local cw = 150 * S
+                local cw = 138 * S
                 local vx, vy = at(PW - 18 * S - cw, top + (ROW - 26 * S) / 2, cw, 26 * S)
-                g:panel({ x = vx, y = vy, width = cw, height = 26 * S, radius = 13 * S, color = C.value })
+                paper.piece(g, "chip", { x = vx, y = vy, width = cw, height = 26 * S, color = C.value })
                 g:text(row.text, { x = vx, y = vy, width = cw - 40 * S, size = 26, align = "center", color = C.white, room = 16 })
                 g:text("<", { x = vx - cw / 2 + 14 * S, y = vy, width = 20 * S, size = 26, align = "center", color = C.arrow, visible = isSel })
                 g:text(">", { x = vx + cw / 2 - 14 * S, y = vy, width = 20 * S, size = 26, align = "center", color = C.arrow, visible = isSel })
@@ -362,14 +382,10 @@ return function(state, ed)
             { x = px, y = py, width = PW - 44 * S, size = 22, align = "left", color = C.dim, room = 48 })
 
         -- the footer: its keys, right to left
-        local fx, fy = at(BORDER, PH - FOOT, inner, FOOT - RADIUS)
-        g:rect({ x = fx, y = fy, width = inner, height = FOOT - RADIUS, color = C.footer })
-        local ox, oy = at(BORDER, PH - BORDER - 2 * RADIUS, inner, 2 * RADIUS)
-        g:panel({ x = ox, y = oy, width = inner, height = 2 * RADIUS, radius = RADIUS - BORDER, color = C.footer })
         local mid = PH - FOOT / 2 - BORDER / 2
         local x = PW - 18 * S
         local function key(letter, what, wide)
-            local tw = #what * 11 + 6
+            local tw = #what * 13 + 6
             x -= tw
             local wx, wy = at(x, mid - 12, tw, 24)
             g:text(what, { x = wx, y = wy, width = tw, size = 24, align = "left", color = C.text })
@@ -426,6 +442,11 @@ return function(state, ed)
         end
         if bit32.btest(pressed, A) and rows[sel].press then
             rows[sel].press()
+            if ed.guideOpen then
+                closePanel()
+                ed.swallow(held)
+                return true
+            end
         end
         local key = if bit32.btest(held, UP) then UP elseif bit32.btest(held, DOWN) then DOWN
             elseif bit32.btest(held, LEFT) then LEFT elseif bit32.btest(held, RIGHT) then RIGHT else nil
@@ -444,7 +465,7 @@ return function(state, ed)
 
     -- ---- each frame: the stick's zoom, the easing, and what goes as the editor closes ------------------------------
 
-    local lastFrame, openedAt, hinted, lastWheel = nil, nil, false, nil
+    local lastFrame, lastWheel = nil, nil
     game.onFrame(function()
         local now = os.clock()
         local dt = if lastFrame then math.clamp(now - lastFrame, 0, 0.25) else 0
@@ -453,7 +474,7 @@ return function(state, ed)
             if ed.cameraOpen then
                 closePanel()
             end
-            last, lastStyle, pushedAt, homing, openedAt = nil, nil, nil, false, nil
+            last, lastStyle, pushedAt, homing = nil, nil, nil, false
             dragged, lastWheel = 0, nil
             shownZoom, shownAngle = nil, nil
             ed.hideTurnStick(false)
@@ -464,11 +485,6 @@ return function(state, ed)
                 end
             end
             return
-        end
-        openedAt = openedAt or now
-        if not hinted and now - openedAt > HINT_AFTER and ed.idle() then
-            hinted = true
-            pill(HINT)
         end
         if ed.cameraOpen and ed.spawnBusy() then
             closePanel()

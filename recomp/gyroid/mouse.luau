@@ -195,6 +195,10 @@ return function(state, ed)
     local landing = false -- the button was let go: the hand goes all the way at once, for the drop to be where it is
     local rightAs = 0 -- the button the right one is, from its press until it is let go
     local rightWas, turning = false, false -- ... or it turns the camera
+    -- the right button clicked twice (this port's own choices: a click is let go of within so many seconds, the mouse
+    -- not further than so many pixels, and the second comes so soon after): the camera's reset
+    local CLICK, CLICK_MOVES, TWICE = 0.25, 12, 0.35
+    local rightAt, rightMoved, clickedAt = -10, 0, -10
     local leftAs, boxAt = 0, -10 -- and the left one (0: on empty ground, not told yet); when it became R
     local lastState = 0
 
@@ -202,7 +206,8 @@ return function(state, ed)
     -- (not with one of the game's menus over the editor, the item list: there the PC's own pointer shows and points,
     -- clicks and scrolls as in all of the game's menus)
     local function driving()
-        return enabled() and ed.layout() ~= 0 and ed.map() and not ed.menuOpen and not ed.cameraOpen and not ed.menuOver()
+        return enabled() and ed.layout() ~= 0 and ed.map() and not ed.menuOpen and not ed.cameraOpen
+            and not ed.guideOpen and not ed.menuOver()
             and (os.clock() - movedAt < GONE or ed.cursorMode() or leftDown and os.clock() - movedAt < 1)
     end
 
@@ -225,13 +230,24 @@ return function(state, ed)
             dx, dy, left, right = game.captureMouse()
         elseif editing then
             local _
-            _, _, _, _, right = game.mouse()
+            _, _, _, left, right = game.mouse()
         end
         if not right then
             rightAs = 0
         elseif not rightWas then
-            rightAs = if ed.menuOver() or ed.cameraOpen then B elseif mine and ed.tfMode then Y else 0
+            rightAs = if ed.menuOver() or ed.cameraOpen or ed.guideOpen then B elseif mine and ed.tfMode then Y else 0
             turning = mine and rightAs == 0
+            if turning and now - clickedAt < TWICE then
+                clickedAt = -10
+                ed.resetCamera()
+            else
+                rightAt, rightMoved, clickedAt = if turning then now else -10, 0, -10
+            end
+        end
+        if turning and right then
+            rightMoved += math.abs(dx or 0) + math.abs(dy or 0)
+        elseif rightWas and not right and now - rightAt < CLICK and rightMoved < CLICK_MOVES then
+            rightAt, clickedAt = -10, now
         end
         rightWas = right == true
         if turning and not (right and mine) then
@@ -240,7 +256,7 @@ return function(state, ed)
         end
         if not dx then -- (also before the window has the mouse, and without the focus)
             letGo()
-            ed.mouseButtons(rightAs)
+            ed.mouseButtons(if ed.guideOpen and left then bit32.bor(rightAs, A) else rightAs)
             return
         end
 
@@ -347,7 +363,7 @@ return function(state, ed)
     -- for the menu
     return {
         label = "Mouse in the island editor",
-        help = "Click to pick up and put down, or hold and drag. Drag from empty ground to select several. Hold right click to turn the camera, the wheel zooms.",
+        help = "Click to pick up and put down, or hold and drag. Drag from empty ground to select several. Hold right click to turn the camera, double click it to reset, the wheel zooms.",
         get = function() return state.on("editorMouse") end,
         set = function(value) state.set("editorMouse", value) end,
     }

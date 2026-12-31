@@ -532,6 +532,10 @@ return function(ed)
     end
 
     ed.onPad(function(pressed, held)
+        if ed.guideOpen then -- (guide.luau)
+            stroke = false
+            return 0
+        end
         local now = os.clock()
         local quit = ed.tfMode and (bit32.btest(pressed, B) or not state.on("editorTerraform")) -- B leaves it too
         local wanted = ed.tfMode or ed.idle() and state.on("editorTerraform")

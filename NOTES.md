@@ -402,6 +402,15 @@ is always false, so nothing is sent, and what arrives is dropped (`hearAll`). Th
 - `placement.luau`: furniture off the game's half-tile grid. The drop (0x137ddd0) takes the nearest cells and the body is
   then put up to half a cell from their middle; what stands on something also has its place on it (+0x2d4, +0x2d8,
   +0x2e0), which the game puts it back to each frame. Kept in `game.data.finePlaces`, given back to furniture made anew.
+- The fog (camera.luau): the sky effect (0x156e7e0) puts its start and end at the distances from the camera to the nearest
+  and furthest corner of a box that lies north of what the camera looks at (0x156f690). A camera looking south stood in
+  that box: fog everywhere. It is measured from a camera facing north instead.
+- `guide.luau`: the help guide. A frame's menus have room for only so many parts: past that some are missing, the game's
+  too. So no plain decoration in it, and `icons.luau` (the tools' icons) is shared with the notes.
+- `paper.luau`: the menus' paper. Two pictures, `Model/Layout_IslandPaper_0` (the sheet) and `_1` (white pieces to tint,
+  tape, stickers), drawn from nothing by `tools/paper_art.py <RomFS dir> <mod folder>` into copies of a 1230x780 file of the
+  game's (they go into the mod's romfs, so the Switch module has to be built again for their sizes). The item list and the
+  build menu get theirs through `ui.onLayout`: a picture under their glass, shown only in the island editor.
 - `edge_table.luau`: all 256 neighbour patterns from the pieces' own shapes; the same as the game's own choice on all
   1770 raised tiles of a test island. Round corners: 31 (for 32), 147 (for 29). The game's height at the middle of a
   round corner is that of the land below.

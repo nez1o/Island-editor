@@ -240,10 +240,10 @@ return function(ed)
     -- all when it was held for this
     local hide, alone = 0, false
     ed.onPad(function(pressed, held)
-        local both, free = bit32.bor(ZL, ZR), ed.idle() or ed.tfMode or ed.fenceTool()
+        local both, free = bit32.bor(ZL, ZR), not ed.guideOpen and (ed.idle() or ed.tfMode or ed.fenceTool())
         if bit32.btest(pressed, L) and free then
             hide, alone = bit32.bor(hide, L), true
-        elseif alone and bit32.btest(pressed, 0x4) then -- (L and X: camera.luau)
+        elseif alone and bit32.btest(pressed, 0x804) then -- (L and X: camera.luau, L and -: guide.luau)
             alone = false
         elseif alone and not bit32.btest(held, L) then
             alone = false

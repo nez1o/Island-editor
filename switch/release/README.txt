@@ -1,4 +1,4 @@
-Gyroid (Lua) for the Switch - v1.7
+Gyroid (Lua) for the Switch - v1.8
 Animal Crossing: New Horizons 3.0.3 only.
 
 Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a
@@ -17,6 +17,15 @@ EMULATORS (EDEN, RYUJINX)
 1. Copy the "Gyroid Lua" folder into the game's mod folder
    (Eden: right-click the game > Open Mod Data Location).
 2. Turn Island Editor's mod off.
+
+NEW IN v1.8
+(Tried in the PC versions of the mod; on the Switch only its start was tested,
+in an emulator.)
+- All the menus are on crumpled paper, with torn edges, tape and stickers.
+- Island editor: a help guide with every button. Hold L and press -, or pick
+  Help guide in the Camera & cursor panel (hold L, press X).
+- Fixed: thick blue fog over everything when the camera was turned to look
+  south.
 
 NEW IN v1.7
 (Tried in the PC versions of the mod; on the Switch only its start was tested,

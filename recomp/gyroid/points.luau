@@ -11,7 +11,7 @@ return function(ed)
     ed.atOnce[POINT] = true
 
     local function mine()
-        if ed.layout() == 0 or not ed.map() or ed.menuOpen or ed.cameraOpen or ed.menuOver() then
+        if ed.layout() == 0 or not ed.map() or ed.menuOpen or ed.cameraOpen or ed.guideOpen or ed.menuOver() then
             return {}
         end
         return ed.ownSquares(MOST)

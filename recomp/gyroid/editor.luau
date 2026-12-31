@@ -142,11 +142,11 @@ return function(state)
         return editorUp() and os.clock() - cursorAt < 0.15
     end
 
-    -- our own menus and modes: the build menu, terraforming, the camera's panel (camera.luau), a villager carried
-    -- (villagers.luau)
-    ed.menuOpen, ed.tfMode, ed.cameraOpen, ed.villagerHeld = false, false, false, false
+    -- our own menus and modes: the build menu, terraforming, the camera's panel (camera.luau), the help guide
+    -- (guide.luau), a villager carried (villagers.luau)
+    ed.menuOpen, ed.tfMode, ed.cameraOpen, ed.guideOpen, ed.villagerHeld = false, false, false, false, false
     function ed.busy()
-        return ed.menuOpen or ed.tfMode or ed.cameraOpen or ed.villagerHeld
+        return ed.menuOpen or ed.tfMode or ed.cameraOpen or ed.guideOpen or ed.villagerHeld
     end
 
     -- Our buttons go only with the editor's plain cursor. Its hover also runs with its fence tool (+, state +0x3c0 =
@@ -279,7 +279,7 @@ return function(state)
         if not ed.cursorMode() then
             table.insert(why, "no hover")
         end
-        for name, is in { menu = ed.menuOpen, terraforming = ed.tfMode, panel = ed.cameraOpen } do
+        for name, is in { menu = ed.menuOpen, terraforming = ed.tfMode, panel = ed.cameraOpen, guide = ed.guideOpen } do
             if is then
                 table.insert(why, name)
             end
@@ -1618,6 +1618,7 @@ return function(state)
     require("./homemenu")(ed)
     require("./editterra")(ed)
     require("./camera")(state, ed)
+    require("./guide")(ed)
     require("./swing")(ed)
     require("./villagers")(ed)
     require("./sounds")(ed)
@@ -1628,6 +1629,7 @@ return function(state)
     require("./items")(ed)
     require("./placement")(state, ed)
     require("./itemmenu")(ed)
+    require("./paper").menus(ed)
     require("./scroll")(ed)
     require("./names")(ed)
     require("./presents")(ed)

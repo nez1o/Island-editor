@@ -2,6 +2,18 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
+## 1.8 (2026-12-31)
+
+Download: [Island Editor v1.8](https://github.com/nez1o/Island-editor/releases/tag/v1.8), one file for each platform.
+
+Island editor:
+- New look: all the menus are on crumpled paper with torn edges, tape and stickers: the help guide, the Camera & cursor
+  panel, Gyroid's menu, the notes, the item list and the build menu.
+- New: a help guide with every button, page by page. Hold L and press - (keyboard: Q + Esc), or pick Help guide in the
+  Camera & cursor panel.
+- PC, mouse option on: double click the right button to reset the camera (not while terraforming, where it takes away).
+- Fixed: thick blue fog over everything when the camera was turned to look south.
+
 ## 1.7 (2026-12-31)
 
 Download: [Island Editor v1.7](https://github.com/nez1o/Island-editor/releases/tag/v1.7), one file for each platform.

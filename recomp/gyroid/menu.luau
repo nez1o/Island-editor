@@ -1,27 +1,27 @@
--- The "Gyroid's menu" screen, as Island Editor draws it (source/program/slumber_app.cpp): cream paper with faint dots in
--- a brown frame, a leaf-green header with the title and a hopping gyroid, the switches in a list (the game's yellow
+-- The "Gyroid's menu" screen, as Island Editor draws it (source/program/slumber_app.cpp): crumpled paper (paper.luau)
+-- with torn edges, a leaf-green header with the title and a hopping gyroid, the switches in a list (the game's yellow
 -- cursor, teal ON, orange numbers), the help of the one picked, and the buttons in the footer. Up / down picks, A
 -- switches, left / right sets off / on or changes a number, L / R pages, B closes. Units are the original's 720p ones,
 -- drawn 1.5x, its 1080p size.
 local screen = require("@acnh/screen")
 local sprite = require("./sprite")
+local paper = require("./paper")
 
 local S = 1.5
 local W, H = 600 * S, 520 * S
-local RADIUS, BORDER = 18 * S, 2 * S
+local BORDER = 2 * S
 local HEADER_H = 64 * S
 local LIST_TOP, ROW_H, VISIBLE = 72 * S, 44 * S, 8
 local HELP_TOP, FOOTER_TOP = 430 * S, 484 * S
 local CURSOR_UPDATE, CURSOR_HIDES = 0x3101008, 0x26c -- SelectCursorSeq's update and its `hides`
 
 local C = {
-    border = { 150, 116, 74 }, bg = { 250, 244, 226 }, dots = { 243, 234, 208 },
-    headerTop = { 124, 204, 118 }, headerBottom = { 82, 170, 96 }, title = { 255, 255, 255 },
-    subtitle = { 226, 246, 214 }, text = { 114, 90, 62 }, dim = { 160, 138, 106 },
-    select = { 255, 226, 100 }, selectEdge = { 242, 192, 58 }, line = { 236, 226, 200 },
+    header = { 98, 184, 104 }, title = { 255, 255, 255 },
+    subtitle = { 226, 246, 214 }, text = paper.colors.text, dim = paper.colors.dim,
+    select = paper.colors.select,
     on = { 56, 186, 160 }, off = { 232, 222, 198 }, offSel = { 246, 214, 120 },
     offText = { 150, 130, 100 }, value = { 242, 140, 66 }, arrow = { 255, 226, 190 },
-    track = { 238, 228, 204 }, thumb = { 202, 170, 118 }, footer = { 242, 232, 206 },
+    track = { 238, 228, 204 }, thumb = { 202, 170, 118 },
     key = { 114, 90, 62 }, white = { 255, 255, 255 }, ink = { 92, 58, 34 }, noteFill = { 255, 248, 226 },
     glow = { 255, 236, 120 },
 }
@@ -133,35 +133,16 @@ return function(rows, options)
 
     local function build(root)
         local panel = root:group({})
-        panel:panel({ width = W, height = H, radius = RADIUS, color = C.border })
-        panel:panel({ width = W - 2 * BORDER, height = H - 2 * BORDER, radius = RADIUS - BORDER, color = C.bg })
+        paper.sheet(panel, W, H)
 
-        -- header: the rounded top, then bands for the gradient
+        -- header: a green piece stuck on, a little wider than the sheet
         do
-            local x, y = at(BORDER, BORDER, W - 2 * BORDER, 2 * RADIUS)
-            panel:panel({ x = x, y = y, width = W - 2 * BORDER, height = 2 * RADIUS, radius = RADIUS - BORDER, color = C.headerTop })
-            local from, to, bands = BORDER + RADIUS - BORDER, HEADER_H, 12
-            local step = (to - from) / bands
-            for k = 0, bands - 1 do
-                local top = from + k * step
-                local bx, by = at(BORDER, top, W - 2 * BORDER, step + 1)
-                panel:rect({ x = bx, y = by, width = W - 2 * BORDER, height = step + 1,
-                    color = mix(C.headerTop, C.headerBottom, (top + step / 2 - BORDER) / (HEADER_H - BORDER)) })
-            end
+            local x, y = at(-6 * S, 6 * S, W + 12 * S, HEADER_H - 8 * S)
+            paper.piece(panel, "head", { x = x, y = y, width = W + 12 * S, height = HEADER_H - 8 * S, color = C.header })
+            paper.piece(panel, "tape", { x = -W / 2 + 6 * S, y = H / 2 - 4 * S, width = 74 * S, height = 20 * S, rotate = 38, color = paper.colors.tape })
+            paper.piece(panel, "tape", { x = W / 2 - 6 * S, y = H / 2 - 4 * S, width = 74 * S, height = 20 * S, rotate = -38, color = paper.colors.tape2 })
             local tx, ty = at(26 * S, 10 * S, 380 * S, 44 * S)
             panel:text(options.title or "Gyroid's menu", { x = tx, y = ty, width = 380 * S, size = 46, align = "left", color = C.title })
-        end
-
-        -- faint polka dots on the paper
-        do
-            local gy = 0
-            for yy = HEADER_H / S + 14, FOOTER_TOP / S - 6, 32 do
-                for xx = 14 + (gy % 2) * 16, W / S - 10, 32 do
-                    local dx, dy = at(xx * S - 3, yy * S - 3, 6, 6)
-                    panel:panel({ x = dx, y = dy, width = 6, height = 6, radius = 3, color = C.dots })
-                end
-                gy += 1
-            end
         end
 
         -- the gyroid, its notes and sparkles, with "made by" beside them (GyroidPlace, DrawNotes, DrawSparkles)
@@ -299,18 +280,17 @@ return function(rows, options)
             })
             buttons[i] = b
             local isSel = function() return selected == i end
-            -- the cursor: a darker rim, a bright fill
-            b:panel({ width = listWidth, height = ROW_H - 6 * S, radius = 14 * S, color = C.selectEdge, visible = isSel })
-            b:panel({ width = listWidth - 2 * BORDER, height = ROW_H - 6 * S - 2 * BORDER, radius = 14 * S - BORDER, color = C.select, visible = isSel })
+            -- the cursor: a yellow strip
+            paper.piece(b, "strip", { width = listWidth - 12 * S, height = ROW_H - 6 * S, color = C.select, visible = isSel })
             if i < #rows then
-                b:rect({ x = (26 * S - listLeft + right) / 2 - listWidth / 2, y = -ROW_H / 2 + 1, width = right - 26 * S, height = 2, color = C.line,
+                paper.line(b, { x = (26 * S - listLeft + right) / 2 - listWidth / 2, y = -ROW_H / 2 + 1, width = right - 26 * S,
                     visible = function() return selected ~= i and selected ~= i + 1 end })
             end
             local labelLeft, labelWidth = 28 * S - listLeft, right - ctl - 16 * S - 28 * S
             b:text(row.label, { x = labelLeft + labelWidth / 2 - listWidth / 2, width = labelWidth, size = 32, align = "left", color = C.text })
             local ctlX = right - listLeft - ctl / 2 - listWidth / 2
             if isNumber then
-                b:panel({ x = ctlX, width = ctl, height = 28 * S, radius = 14 * S, color = C.value })
+                paper.piece(b, "chip", { x = ctlX, width = ctl, height = 28 * S, color = C.value })
                 b:text(function()
                     if row.choices then
                         return row.choices[row.get()] or ""
@@ -320,7 +300,7 @@ return function(rows, options)
                 b:text("<", { x = ctlX - ctl / 2 + 14 * S, width = 20 * S, size = 26, align = "center", color = C.arrow, visible = isSel })
                 b:text(">", { x = ctlX + ctl / 2 - 14 * S, width = 20 * S, size = 26, align = "center", color = C.arrow, visible = isSel })
             else
-                b:panel({ x = ctlX, width = ctl, height = 28 * S, radius = 14 * S, color = function()
+                paper.piece(b, "chip", { x = ctlX, width = ctl, height = 28 * S, color = function()
                     return if row.get() then C.on elseif selected == i then C.offSel else C.off
                 end })
                 b:text(function() return if row.get() then "ON" else "OFF" end, { x = ctlX, width = ctl, size = 26, align = "center", room = 3,
@@ -344,7 +324,7 @@ return function(rows, options)
         -- the help of the row picked
         do
             local lx2, ly2 = at(20 * S, HELP_TOP, W - 40 * S, 2)
-            panel:rect({ x = lx2, y = ly2, width = W - 40 * S, height = 2, color = C.line })
+            paper.line(panel, { x = lx2, y = ly2, width = W - 40 * S })
             local hx, hy = at(28 * S, HELP_TOP + 8 * S, W - 56 * S, 44 * S)
             panel:text(function() return rows[selected] and rows[selected].help or "" end,
                 { x = hx, y = hy, width = W - 56 * S, size = 24, align = "left", wrap = true, color = C.dim, room = 160 })
@@ -352,10 +332,6 @@ return function(rows, options)
 
         -- the footer: the buttons, right to left, and "L / R  Page"
         do
-            local fx, fy = at(BORDER, FOOTER_TOP, W - 2 * BORDER, H - BORDER - RADIUS - FOOTER_TOP)
-            panel:rect({ x = fx, y = fy, width = W - 2 * BORDER, height = H - BORDER - RADIUS - FOOTER_TOP, color = C.footer })
-            local bx, by = at(BORDER, H - BORDER - 2 * RADIUS, W - 2 * BORDER, 2 * RADIUS)
-            panel:panel({ x = bx, y = by, width = W - 2 * BORDER, height = 2 * RADIUS, radius = RADIUS - BORDER, color = C.footer })
             local mid = FOOTER_TOP + (H - BORDER - FOOTER_TOP) / 2
             local x = W - 24 * S
             local function key(letter, what, wide, visible)
