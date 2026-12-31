@@ -2,7 +2,9 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
-## Next
+## 1.6 (2026-12-30)
+
+Download: [Island Editor v1.6](https://github.com/nez1o/Island-editor/releases/tag/v1.6), one file for each platform.
 
 Island editor:
 - PC, mouse option on: hold the right button and move the mouse left / right to turn the camera. The faster you move it,
