@@ -776,8 +776,7 @@ return function(ed)
         mem.write("s32", c + 0x14, 1)
         shift(i, 0, 0, LIFT)
         heldComp, heldV, glideX, glideZ, heldT = c, ZERO, 0, 0, 0
-        buildingSlot(body, false)
-        ed.fx(nil, "家具をつかむ", b)
+        buildingSlot(body, false) -- (the editor itself makes the sound, as for furniture; of putting it down too)
         return true
     end
 
@@ -839,7 +838,6 @@ return function(ed)
             end
         end
         buildingSlot(body, true)
-        ed.fx(nil, "家具をはなす", readVec(body + POS))
         if moved then
             ed.respawn(body, true) -- rebuilt there: its ground height, door and all
         end
@@ -899,7 +897,7 @@ return function(ed)
 
     -- ---- the villager stand-in's slots ----------------------------------------------------------------------------
     -- The editor points at, grabs, carries and puts down a villager as it does a building: its own hand, its sounds
-    -- (the grab and drop slots play the editor's, as for a building) and its button guide. villagers.luau moves the
+    -- (as for a building) and its button guide. villagers.luau moves the
     -- villager: ed.villagerPos(actor), ed.villagerGrab(actor), ed.villagerMove(actor, dx, dz), ed.villagerDrop(actor),
     -- ed.villagerCancel(actor).
 
@@ -912,7 +910,7 @@ return function(ed)
 
     local function vPos(c) -- 0x20
         local a = villagerOf(c)
-        local p = if a ~= 0 and ed.villagerAlive(a) then ed.villagerPos(a) else nil
+        local p = if a ~= 0 and ed.villagerAlive(a) then ed.villagerHand(a) else nil
         if not p then
             return c + 0x68
         end
@@ -931,7 +929,6 @@ return function(ed)
         end
         vFrom = nil
         mem.write("s32", c + 0x14, 1)
-        ed.fx(nil, "家具をつかむ", ed.villagerPos(a))
         return true
     end
 
@@ -956,7 +953,6 @@ return function(ed)
         local a = villagerOf(c)
         if a ~= 0 and ed.villagerAlive(a) then
             ed.villagerDrop(a)
-            ed.fx(nil, "家具をはなす", ed.villagerPos(a))
         end
     end
 

@@ -1,6 +1,6 @@
--- A player who is held dangles from the hand: a weight on a spring under it, that stays behind as the hand moves and
--- swings on as it stops, so the faster the hand, the further. Nothing of it is told to the others: each console swings
--- whom it shows by how they move there. Used by villagers.luau.
+-- A player or a resident who is held dangles from the hand: a weight on a spring under it, that stays behind as the hand
+-- moves and swings on as it stops, so the faster the hand, the further. Nothing of it is told to the others: each
+-- console swings whom it shows by how they move there. Used by villagers.luau.
 --
 -- A body's turn is three angles (2^32 once round) at +0x2b0 around x, +0x2b4 around y, +0x2b8 around z, put together as
 -- y * x * z around the feet; which way it faces is at +0x2ac, and the game copies that to +0x2b4 as the player acts.

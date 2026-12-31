@@ -414,3 +414,9 @@ is always false, so nothing is sent, and what arrives is dropped (`hearAll`). Th
 - The item list's bar (`scroll.luau`): `ScrollBtnListCtrl`+0x200, its place 0..1 at +0x2e0 (1 = top), shown by
   0x3c759c4. A page move (kind 3) may go any number of rows; the list glides there and can be sent on under way.
 - A rug on a path can't be seen in the editor, and only in part outside it (seen in the hidden test; not looked into).
+- The editor itself makes the sounds of picking up and putting down whatever its edit components' grab and drop slots
+  take, so ours (buildings.luau) make none. Picked up with the stick or the mouse pushed, the sound of going on a cell
+  comes a frame later: editor.luau leaves that out for 0.25 s (its keyword is not found).
+- While a list races by, the menus' hand comes and goes (no cursor for some frames): itemmenu.luau must not take that for
+  a new menu, or the hand is back on the item beside scroll.luau's own.
+- A resident's body has the turn at the same place as a player's (swing.luau); the view's turn is the yaw that faces it.

@@ -2,6 +2,20 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
+## Next
+
+Island editor:
+- PC, mouse option on: hold the right button and move the mouse left / right to turn the camera. The faster you move it,
+  the further it turns, and it glides to a stop. While terraforming the right button still takes away.
+- PC: the mouse's wheel zooms.
+- The camera only turns and zooms while no menu is open.
+- The Camera & cursor panel has another button: hold L and press X (keyboard: Q + X). Pressing the right stick in or
+  right click no longer opens it.
+- A villager you hold dangles from the hand as a player does, faces you, and no longer turns or walks in the air.
+- Fixed: two hands in the item list while and after its scroll bar was dragged.
+- Fixed: picking up and putting down a building, bridge, incline or villager made its sound twice; and something dragged
+  made the sound of moving on right after that of being picked up.
+
 ## 1.5 (2026-12-30)
 
 Download: [Island Editor v1.5](https://github.com/nez1o/Island-editor/releases/tag/v1.5), one file for each platform.

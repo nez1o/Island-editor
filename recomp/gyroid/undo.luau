@@ -1,6 +1,6 @@
 -- Undo and redo for all the island editor changes: furniture, fences and what lies or grows there; buildings, bridges
 -- and inclines (placed, removed, moved, turned, their looks, a house's exterior); land and paths; residents carried
--- elsewhere. Hold L and press ZL (undo) or ZR (redo), or the panel of the right stick (camera.luau).
+-- elsewhere. Hold L and press ZL (undo) or ZR (redo), or the camera's panel (camera.luau).
 -- Each cell the editor changes is heard of from sync.luau (ed.beforeCell, with what it had) and what is grabbed from
 -- items.luau (ed.grabbedItem). Once the hand is empty again that is one step: per cell what it had and has now, and
 -- what was moved from where to where. A step is done backwards by items.luau (ed.swapCells): what moved goes back as
@@ -236,6 +236,8 @@ return function(ed)
         local both, free = bit32.bor(ZL, ZR), ed.idle() or ed.tfMode or ed.fenceTool()
         if bit32.btest(pressed, L) and free then
             hide, alone = bit32.bor(hide, L), true
+        elseif alone and bit32.btest(pressed, 0x4) then -- (L and X: camera.luau)
+            alone = false
         elseif alone and not bit32.btest(held, L) then
             alone = false
             if free and not ed.tfMode then

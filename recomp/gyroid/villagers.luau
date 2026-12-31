@@ -14,7 +14,7 @@ local acnh = require("@acnh")
 
 return function(ed)
     local ptr, readVec, writeVec = ed.ptr, ed.readVec, ed.writeVec
-    local BODY, POSITION = 0x68, 0x278
+    local BODY, POSITION, FACES = 0x68, 0x278, 0x2ac -- (which way it faces: swing.luau)
     local X = 0x4
     local OVER_FEET = vector.create(0, 15, 0) -- the hand, over someone who hangs still (hands.luau's)
     local REACH, LIFT = 7, 5 -- picked up within this of the cursor (a square is 10), held this high
@@ -263,6 +263,10 @@ return function(ed)
         return readVec(bodyOf(a) + POSITION)
     end
 
+    function ed.villagerHand(a) -- where the hand has them: they swing under it
+        return if held and held[1] == a then held[5] else ed.villagerPos(a)
+    end
+
     function ed.villagerAt(x, z) -- the resident nearest (x, z) within REACH, or 0
         local best, bestD = 0, REACH * REACH
         for _, r in residents do
@@ -277,7 +281,13 @@ return function(ed)
         return best
     end
 
-    local function put(actor, body, player, at, lift, swing) -- (swing: swing.luau's, of a player who is held)
+    local function front()
+        return if ed.layout() ~= 0 then ed.viewTurn() else 0
+    end
+    local function put(actor, body, player, at, lift, swing) -- (swing: swing.luau's, of one who is held)
+        if lift > 0 and not player then -- a resident held faces the front: whoever looks here
+            mem.write("u32", body + FACES, math.floor(front() * 2 ^ 32) % 2 ^ 32)
+        end
         local p = vector.create(at.x, ed.groundAt(at.x, at.z) + lift, at.z)
         if swing then
             p += swing.hang(at.x, at.z)
@@ -327,7 +337,7 @@ return function(ed)
             return false
         end
         local at = ed.villagerPos(a)
-        held = { a, who[2], who[3], at, at, who[4], who[5], nil, if who[5] then ed.newSwing(a, who[3]) else nil }
+        held = { a, who[2], who[3], at, at, who[4], who[5], nil, ed.newSwing(a, who[3]) }
         place(at, LIFT)
         playSequence(a, "CommonCharaEditPinched")
         print(`villagers: {if who[5] then "player " else ""}{who[4]} picked up`)
@@ -359,8 +369,8 @@ return function(ed)
                 at = h[4] -- (a player: not into water or a house)
             end
             place(at, 0)
+            h[9].stop()
             if h[7] then
-                h[9].stop()
                 setFree(h[1])
             end
             land(h[1], h[7])
@@ -452,7 +462,7 @@ return function(ed)
                 print(`villagers: {name}, held by player {from}, isn't here`)
                 return
             end
-            o.swing = if player then ed.newSwing(o.actor, o.body, o.mine) else nil
+            o.swing = ed.newSwing(o.actor, o.body, o.mine)
             others[from] = o
             playSequence(o.actor, "CommonCharaEditPinched")
             ed.soundAt("PickUp", o.at)

@@ -1,11 +1,13 @@
--- The island editor's camera, with a panel of its own inside the editor: press the right stick in to open it, and B
--- or the right stick again to close it. Up / down picks a row, left / right changes it, A turns the style or resets.
---   Zoom     40 to 200%: the camera's distance over this. On a PC the right stick pushed up / down zooms too, any time
---            in the editor (the game does nothing with it there); on the Switch only the panel does.
+-- The island editor's camera, with a panel of its own inside the editor: hold L and press X to open it, and B
+-- or L and X again to close it. Up / down picks a row, left / right changes it, A turns the style or resets.
+--   Zoom     40 to 200%: the camera's distance over this. On a PC the mouse's wheel and the right stick pushed up / down
+--            zoom too (the game does nothing with them there); on the Switch only the panel does.
 --   Angle    10 to 85 degrees, or top-down: how steeply it looks down (the game's is 50; past 90 it turns over).
 --   Turning  Smooth: the game's own, the right stick held left / right (about 120 degrees a second, kept where it is
 --            left). Snap 90 / Snap 45: each push turns it a quarter / an eighth, eased; held, again after 0.6 s, then
---            every 0.4 s.
+--            every 0.4 s. The mouse turns it too, moved left / right with its right button held (mouse.luau): the faster
+--            it goes, the further.
+--   While a menu is open (this panel, the item list, the build menu, ...) nothing turns or zooms but the panel's rows.
 --   Cursor speed  50 to 300%: how fast the editor's cursor goes. The cursor's move (in 0x13ce120) keeps where it was
 --            at +0xa30 and adds the frame's move to +0xa3c, then calls 0x13ce4e0 (its bounds and the rest): just
 --            before that, the move is scaled (not the snap to the middle of a square when the stick is let go).
@@ -34,14 +36,18 @@ local SPEED_MIN, SPEED_MAX, SPEED_STEP = 50, 300, 25 -- the cursor's, percent
 local CURSOR, PREVIOUS, AFTER_MOVE = 0xa3c, 0xa30, 0x13ce4e0 -- in the editor's layout; what its cursor's move calls
 local MOVING = 0.25 -- the left stick pushed over this: the cursor moves (else the game puts it in its square's middle)
 
-local R3, A, B = 0x20, 0x1, 0x2
+local A, B, X, L = 0x1, 0x2, 0x4, 0x40
+-- the mouse's turning, this port's own choices: turns for a pixel of 1280 moved slowly, and at most so many times that as
+-- it goes faster (once more for each DRAG_FAST pixels a second); its speed and the camera's move smoothed (seconds)
+local DRAG_TURN, DRAG_MOST, DRAG_FAST, DRAG_SPEED, DRAG_EASE = 0.18 / 360, 2.5, 1200, 0.05, 0.09
+local WHEEL_ZOOM = 1.1 -- a notch of the wheel
 local UP, DOWN, LEFT, RIGHT = 0x22000, 0x88000, 0x11000, 0x44000 -- the D-pad's or the left stick's
 local NAV_FIRST, NAV_REPEAT = 0.35, 0.09
 local STICK_ZOOMS = game.captureMouse ~= nil -- (only the PC versions give mods the mouse)
 local HINT_AFTER = 1.5 -- seconds into the first editor of a session: the pill that says how to open the panel
 local TITLE = "Camera & cursor"
-local HINT = if game.captureMouse then "Press the right stick or right click for camera and cursor options"
-    else "Press the right stick for camera and cursor options"
+local HINT = if game.captureMouse then "Hold L and press X (keyboard: Q + X) for camera and cursor options"
+    else "Hold L and press X for camera and cursor options"
 
 -- the panel: Gyroid's menu's look (menu.luau), small, at the left under the editor's D-pad guide
 local S = 1.5
@@ -96,10 +102,36 @@ return function(state, ed)
     local pushedAt, wait = nil, 0
     local camera, written, homing = 0, false, false
 
+    local function menuUp() -- a menu is open over the editor: the view stays as it is
+        return ed.menuOver() or ed.menuOpen or ed.cameraOpen or ed.spawnBusy()
+    end
+
+    local dragged = 0 -- turns the mouse asked for that the camera has not made yet: it glides after, also once let go
+    local dragSpeed, draggedAt = 0, nil
+    function ed.turnBy(pixels) -- the mouse went so far with its right button held; nil: let go of (mouse.luau)
+        local now = os.clock()
+        if pixels then
+            local dt = math.clamp(now - (draggedAt or now - 1 / 60), 0.001, 0.1)
+            draggedAt = now
+            dragSpeed += (math.abs(pixels) / dt - dragSpeed) * (1 - math.exp(-dt / DRAG_SPEED))
+            dragged += pixels * DRAG_TURN * math.min(1 + dragSpeed / DRAG_FAST, DRAG_MOST)
+            return
+        end
+        dragSpeed, draggedAt = 0, nil
+        if style() ~= 1 then
+            dragged = 0 -- (a step not reached)
+        end
+    end
+    function ed.viewTurn() -- how far the view is turned from north, in turns
+        return if liveCamera(camera) then mem.read("u32", camera + TURN) / WHOLE else 0
+    end
+
     function ed.turnCamera(c)
         local s = style()
-        local free = ed.layout() ~= 0 and not ed.spawnBusy()
-        ed.hideTurnStick(s ~= 1 and free)
+        local free = ed.layout() ~= 0 and not menuUp()
+        if not free then
+            dragged = 0
+        end
         if not liveCamera(c) then
             return
         end
@@ -107,12 +139,20 @@ return function(state, ed)
         local dt = if last then math.clamp(now - last, 0, 0.25) else 0
         last = now
         local turn = mem.read("u32", c + TURN) / WHOLE
+        camera = c
         if s ~= lastStyle then -- (and as the editor opens) from where the camera is
             lastStyle, pushedAt = s, nil
             angle = turn
             target = if s == 1 then turn else math.round(turn / STEPS[s]) * STEPS[s]
         end
         if s == 1 then
+            if dragged ~= 0 then
+                local by = if math.abs(dragged) < 1e-4 then dragged else dragged * (1 - math.exp(-dt / DRAG_EASE))
+                dragged -= by
+                homing, written = false, true
+                write(c, turn + by)
+                return
+            end
             if not homing then
                 return -- the game's own
             end
@@ -122,6 +162,9 @@ return function(state, ed)
             local x = ed.turnStick() / 32767
             if homing then
                 homing, target = false, math.round(angle)
+            elseif math.abs(dragged) >= step / 2 then
+                target = math.round(target / step) * step + math.sign(dragged) * step
+                dragged -= math.sign(dragged) * step
             elseif not free or math.abs(x) < DEAD then
                 pushedAt = nil
             elseif math.abs(x) > PUSH and (not pushedAt or now - pushedAt >= wait) then
@@ -135,7 +178,7 @@ return function(state, ed)
         if angle == target then
             homing = false
         end
-        camera, written = c, true
+        written = true
         write(c, angle)
     end
 
@@ -211,7 +254,7 @@ return function(state, ed)
 
     local rows = {
         {
-            label = "Zoom", help = "The right stick's up / down zooms too.",
+            label = "Zoom", help = if STICK_ZOOMS then "Also: the mouse wheel, or the right stick." else "How close the camera is.",
             text = function() return `{math.round(zoom)}%` end, change = stepZoom,
         },
         {
@@ -364,13 +407,14 @@ return function(state, ed)
 
     ed.onPad(function(pressed, held)
         if not ed.cameraOpen then
-            if bit32.btest(pressed, R3) and ed.idle() and not ed.spawnBusy() then
+            if bit32.btest(held, L) and bit32.btest(pressed, X) and ed.idle() and not ed.spawnBusy() then
                 openPanel()
+                ed.swallow(held)
                 return true
             end
             return 0
         end
-        if bit32.btest(pressed, bit32.bor(B, R3)) then
+        if bit32.btest(pressed, B) or bit32.btest(held, L) and bit32.btest(pressed, X) then
             closePanel()
             ed.swallow(held) -- (what is still held isn't a new press for the game)
             return true
@@ -390,12 +434,12 @@ return function(state, ed)
             navAt, navWait = now, NAV_REPEAT
             move(key)
         end
-        return "keepRight" -- (the right stick still turns and zooms, to see the change)
+        return true
     end)
 
     -- ---- each frame: the stick's zoom, the easing, and what goes as the editor closes ------------------------------
 
-    local lastFrame, openedAt, hinted = nil, nil, false
+    local lastFrame, openedAt, hinted, lastWheel = nil, nil, false, nil
     game.onFrame(function()
         local now = os.clock()
         local dt = if lastFrame then math.clamp(now - lastFrame, 0, 0.25) else 0
@@ -405,6 +449,7 @@ return function(state, ed)
                 closePanel()
             end
             last, lastStyle, pushedAt, homing, openedAt = nil, nil, nil, false, nil
+            dragged, lastWheel = 0, nil
             shownZoom, shownAngle = nil, nil
             ed.hideTurnStick(false)
             if written then
@@ -424,9 +469,20 @@ return function(state, ed)
             closePanel()
         end
 
-        -- the right stick up / down zooms on a PC: up closer
+        -- on a PC the wheel zooms, and the right stick up / down: up closer. Not with a menu open, nor does it turn then
+        local locked = menuUp()
+        ed.hideTurnStick(locked or style() ~= 1)
+        local notches = 0
+        if STICK_ZOOMS then
+            local _, _, _, _, _, wheel = game.mouse()
+            notches = if wheel and lastWheel then wheel - lastWheel else 0
+            lastWheel = wheel or lastWheel
+        end
         local y, x = ed.zoomStick() / 32767, ed.turnStick() / 32767
-        if STICK_ZOOMS and math.abs(y) > DEAD and math.abs(y) > math.abs(x) and not ed.spawnBusy() then
+        if notches ~= 0 and not locked then
+            zoom = math.clamp(zoom * WHEEL_ZOOM ^ notches, ZOOM_MIN, ZOOM_MAX)
+            zoomMoved = true
+        elseif STICK_ZOOMS and math.abs(y) > DEAD and math.abs(y) > math.abs(x) and not locked then
             zoom = math.clamp(zoom * ZOOM_RATE ^ (y * dt), ZOOM_MIN, ZOOM_MAX)
             zoomMoved = true
         elseif zoomMoved then

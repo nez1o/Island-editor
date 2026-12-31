@@ -2,7 +2,8 @@
 -- game.captureMouse()). The left button is A: a click picks up and puts down, or hold and drag. Held on empty ground it is
 -- R, the game's own way to select several items: a box from where it went down, all in it picked up as it is let go, put
 -- down with a click (not buildings, bridges or villagers: the game looks for those there, 0x13cb84c, only in Happy Home
--- Paradise). The right button takes away while terraforming (Y), closes the item list (B), else opens the camera and cursor panel. The left stick
+-- Paradise). The right button takes away while terraforming (Y), closes the item list or the camera's panel (B),
+-- else, held, it turns the camera as the mouse goes left and right, and the hand stays (camera.luau). The left stick
 -- takes the cursor back until the mouse moves again.
 -- The game's hand is the pointer: the PC's is hidden and held, and only how far the mouse moves is used. So nothing is
 -- lost to putting a pointer back, and coming back to the window moves nothing. The cursor is moved so that the hand
@@ -17,7 +18,6 @@ return function(state, ed)
     local WORLD_CURVE_OWNER = 0x5131900 -- [[+]+0x78]: the world's bend (+0x38 offset, +0x3c blend, +0x40 angle)
     local CURSOR = 0xa3c
     local A, B, Y, R = 0x1, 0x2, 0x8, 0x80
-    local R3 = 0x20 -- the right stick pressed in: opens and closes the camera and cursor panel (camera.luau)
     local STICK_TAKES = 0.2 -- the left stick pushed past this takes the cursor back
     -- Dragging: the editor's input fill (0x13f6c90, from its update; Horizons' acnh/edit_mouse.cpp) sets its actions'
     -- bits at +0x5dc and +0x5e4; action 4 is the stick pushed, which grabs what A is held on at once (else after the
@@ -194,6 +194,7 @@ return function(state, ed)
     local boxWaits = false -- the hand stays, for the game to start selecting there
     local landing = false -- the button was let go: the hand goes all the way at once, for the drop to be where it is
     local rightAs = 0 -- the button the right one is, from its press until it is let go
+    local rightWas, turning = false, false -- ... or it turns the camera
     local leftAs, boxAt = 0, -10 -- and the left one (0: on empty ground, not told yet); when it became R
     local lastState = 0
 
@@ -226,12 +227,16 @@ return function(state, ed)
             local _
             _, _, _, _, right = game.mouse()
         end
-        -- The right button works also while the option is off or the panel is open: a keyboard has no key for the right
-        -- stick pressed in, and the panel is where the option is switched.
         if not right then
             rightAs = 0
-        elseif rightAs == 0 then
-            rightAs = if ed.menuOver() then B elseif mine and ed.tfMode then Y else R3
+        elseif not rightWas then
+            rightAs = if ed.menuOver() or ed.cameraOpen then B elseif mine and ed.tfMode then Y else 0
+            turning = mine and rightAs == 0
+        end
+        rightWas = right == true
+        if turning and not (right and mine) then
+            turning = false
+            ed.turnBy(nil)
         end
         if not dx then -- (also before the window has the mouse, and without the focus)
             letGo()
@@ -247,7 +252,9 @@ return function(state, ed)
         elseif moved > 0 or leftDown and not wasDown then
             on = true
         end
-        if on then
+        if turning then
+            ed.turnBy(dx)
+        elseif on then
             restX += dx
             restY += dy
         end
@@ -340,7 +347,7 @@ return function(state, ed)
     -- for the menu
     return {
         label = "Mouse in the island editor",
-        help = "Click to pick up and put down, or hold and drag. Drag from empty ground to select several. Right click for options.",
+        help = "Click to pick up and put down, or hold and drag. Drag from empty ground to select several. Hold right click to turn the camera, the wheel zooms.",
         get = function() return state.on("editorMouse") end,
         set = function(value) state.set("editorMouse", value) end,
     }

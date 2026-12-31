@@ -61,18 +61,26 @@ return function(ed)
             if turn ~= 0 then
                 sideways = turn == SIDEWAYS
             end
+            -- (a list racing by selects things and lets go of them, and the hand comes and goes: scroll.luau has one of its
+            -- own as long as it scrolls. This one waits out of the picture, and is the mouse's again after)
+            local now = os.clock()
+            local scrolls = now - (ed.scrolledAt or -1) < 0.1
+            if scrolls then
+                follows, usedAt = true, now
+            end
             local x, y, left, wheel, middle, _ = nil, nil, nil, nil, nil, nil
-            if handUp(at) then
+            if scrolls or handUp(at) then
                 x, y, _, left, _, wheel, middle = game.mouse()
             end
             if not x then
-                follows, lastX = false, nil
+                if now - usedAt >= PAD_FROM then -- (not for the moments a list has no cursor)
+                    follows, lastX = false, nil
+                end
                 return original(at)
             end
-            local now = os.clock()
             if lastX and (x ~= lastX or y ~= lastY) then -- (from the mouse's first move in the menu)
                 follows, usedAt = true, now
-            elseif left or middle or wheel ~= lastWheel or now - (ed.scrolledAt or 0) < 0.1 then
+            elseif left or middle or wheel ~= lastWheel then
                 usedAt = now
             end
             lastX, lastY, lastWheel = x, y, wheel
@@ -81,10 +89,9 @@ return function(ed)
                 follows = follows and now - usedAt < PAD_FROM
                 node = on
             end
-            -- (a list racing by selects things and lets go of them, and the hand comes and goes: scroll.luau has one of its
-            -- own as long as it scrolls, and this one waits out of the picture)
-            local away = if now - (ed.scrolledAt or -1) < 0.1 then 4000 else 0
-            local ours = follows and not closed(at) and mem.read("u8", at + OWN_PLACE) == 0 -- (else the game has a place of its own for it)
+            local away = if scrolls then 4000 else 0
+            local own = mem.read("u8", at + OWN_PLACE) -- (not 0: the game has a place of its own for it)
+            local ours = scrolls or follows and not closed(at) and own == 0
             if ours then
                 mem.write("u8", at + OWN_PLACE, 1)
                 mem.write("f32", at + PLACE, (x - 640) * 1.5 - (if sideways then SIDE_X else TIP_X) + away)
@@ -95,7 +102,7 @@ return function(ed)
             end
             original(at)
             if ours then
-                mem.write("u8", at + OWN_PLACE, 0) -- (while the hand comes or goes, the game leaves that to later)
+                mem.write("u8", at + OWN_PLACE, own) -- (while the hand comes or goes, the game leaves that to later)
             end
         end)
     end

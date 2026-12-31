@@ -531,8 +531,7 @@ return function(state)
     -- ---- the controller ----------------------------------------------------------------------------------------------
     -- f(pressed, held) each read, buttons as the Switch's (A 0, B 1, X 2, Y 3, left / right stick pressed 4 / 5, L 6,
     -- R 7, ZL 8, ZR 9, + 10, - 11, D-pad left 12 / up 13 / right 14 / down 15, left stick 16-19): the buttons to hide
-    -- from the game, true for all of them and the sticks, or "keepRight" for all but the right stick (which still turns
-    -- and zooms the camera)
+    -- from the game, or true for all of them and the sticks
     local handlers, padHeld, swallowed = {}, 0, 0
     function ed.onPad(f)
         table.insert(handlers, f)
@@ -613,13 +612,11 @@ return function(state)
                 end
             end
         end
-        local hide, sticks, leftStick = 0, false, false
+        local hide, sticks = 0, false
         for _, f in handlers do
             local h = f(pressed, now)
             if h == true then
                 hide, sticks = 0xffffffff, true
-            elseif h == "keepRight" then
-                hide, leftStick = 0xffffffff, true
             elseif h and h ~= 0 then
                 hide = bit32.bor(hide, h)
             end
@@ -651,10 +648,8 @@ return function(state)
                 if v ~= 0 or add ~= 0 then
                     mem.write("u32", at, bit32.bor(bit32.band(v, keep), add))
                 end
-                if sticks or leftStick then
-                    mem.write("u64", at + 8, 0)
-                end
                 if sticks then
+                    mem.write("u64", at + 8, 0)
                     mem.write("u64", at + 16, 0)
                 end
             end
@@ -728,6 +723,10 @@ return function(state)
 
     -- The editor cursor's objects, noted when the game looks up one of its keywords (hovering or grabbing something):
     -- the sound one finds it, the effect one doesn't. The first of an editor session are kept while they live.
+    -- Dragged, something is picked up and goes on a cell at once, each with its sound: heard as picked up twice. So the
+    -- sound of going on a cell is left out just after (seconds: this port's own choice)
+    local GRABBED, MOVED, HUSH = "家具をつかむ", "家具をつかんだ状態でユニット移動", 0.25
+    local grabbedAt = -10
     game.hook(game.base + XLINK_SEARCH, "p(pp)", function(original, ctx, name)
         local asset = original(ctx, name)
         if layout ~= 0 and name ~= 0 and mem.read("u8", name) >= 0x80 and editorMap() and live(layout)
@@ -738,6 +737,12 @@ return function(state)
             if asset ~= 0 then
                 if objOfCtx(soundCtx) == 0 then
                     soundCtx = ctx
+                end
+                local keyword = mem.string(name, 64)
+                if keyword == GRABBED then
+                    grabbedAt = os.clock()
+                elseif keyword == MOVED and os.clock() - grabbedAt < HUSH then
+                    return 0
                 end
             elseif objOfCtx(effectCtx) == 0 then
                 effectCtx = ctx

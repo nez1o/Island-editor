@@ -546,7 +546,7 @@ return function(ed)
             ed.swallow(LEFT) -- until let go: held on, the game would take it (its Season menu)
             return LEFT
         end
-        if bit32.btest(pressed, X_KEY) then
+        if bit32.btest(pressed, X_KEY) and not bit32.btest(held, 0x40) then -- (with L: camera.luau)
             local body = ed.hoveredBody()
             if body ~= 0 and ed.structureOf(body) == 0 and not ed.hasExterior(body) then
                 ed.later(function() pill("Only houses have an exterior to change") end)
