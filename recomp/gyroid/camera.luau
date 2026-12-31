@@ -11,6 +11,7 @@
 --            before that, the move is scaled (not the snap to the middle of a square when the stick is let go).
 --   Mouse movement  On / Off: the mouse moves the cursor (mouse.luau; the same switch as in Gyroid's menu).
 --   Reset    the game's view: 100%, its angle, facing north.
+--   Undo, Redo  the last furniture change, taken back or done again (undo.luau).
 -- How: the editor camera's delegate (0x7cfa20, hooked in homemenu.luau) fills the camera's settings each frame: the
 -- pitch at +0 (a u32 of a whole turn), the yaw at +4, the distance at +0x20 (5 at the game's zoom). Before it runs, the
 -- turn it adds to the yaw is CameraGame +0x315d4, which the editor's cursor also follows (up stays away from you);
@@ -46,7 +47,7 @@ local HINT = if game.captureMouse then "Press the right stick or right click for
 local S = 1.5
 local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 40 * S, 48 * S, 6 * S, 30 * S, 34 * S
 local RADIUS, BORDER = 18 * S, 2 * S
-local ROWS = if game.captureMouse then 6 else 5 -- (the mouse's only where the runtime gives mods the mouse)
+local ROWS = if game.captureMouse then 8 else 7 -- (the mouse's only where the runtime gives mods the mouse)
 local PH = HEAD + PAD + ROWS * ROW + PAD + HELP + FOOT
 local CX, CY = -960 + 40 * S + PW / 2, 540 - 360 - PH / 2
 local C = {
@@ -240,13 +241,21 @@ return function(state, ed)
                 homing = true
             end,
         },
+        {
+            label = "Undo", help = "Takes back your last change.",
+            press = function() ed.undo() end,
+        },
+        {
+            label = "Redo", help = "Does again what you took back.",
+            press = function() ed.redo() end,
+        },
     }
 
     if game.captureMouse then -- before "Reset camera"
         local function toggle()
             state.set("editorMouse", not state.value("editorMouse"))
         end
-        table.insert(rows, #rows, {
+        table.insert(rows, #rows - 2, {
             label = "Mouse movement", help = "The mouse moves the cursor and clicks.",
             text = function() return if state.value("editorMouse") then "On" else "Off" end,
             change = toggle, press = toggle,
@@ -327,7 +336,7 @@ return function(state, ed)
         key("<>", "Change", 2)
     end
 
-    local panel = screen.new({ passive = true, fade = 0.12, build = build })
+    local panel = screen.new({ passive = true, sounds = false, fade = 0.12, build = build })
     local navKey, navAt, navWait = nil, 0, 0
 
     function ed.cameraPicked() -- the panel's row picked, while it is open (for tests)

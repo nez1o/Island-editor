@@ -152,7 +152,7 @@ return function(state)
     -- Our buttons go only with the editor's plain cursor. Its hover also runs with its fence tool (+, state +0x3c0 =
     -- 0x10), while it holds something (1 pressed, 4 held) and with its item list over it (D-pad right): the game's
     -- menus over it are the UI sequences that open after its own
-    local EDIT_STATE, CURSOR_STATE = 0x3c0, 0
+    local EDIT_STATE, CURSOR_STATE, FENCE_STATE = 0x3c0, 0, 0x10
     local OWN_SEQUENCES = { cCommonWipe = true, cWherearenExteriorEdit = true, InteriorGuideSeq = true,
         ModScreenSeq = true } -- (ModScreenSeq: our build menu and toasts, by the modkit)
     local menusOver = {} -- sequence address -> its name
@@ -261,6 +261,10 @@ return function(state)
     end
     function ed.idle()
         return ed.cursorMode() and not ed.busy() and ed.editState() == CURSOR_STATE and next(menusOver) == nil
+    end
+
+    function ed.fenceTool() -- its fence tool, ready to build
+        return ed.cursorMode() and not ed.busy() and ed.editState() == FENCE_STATE and next(menusOver) == nil
     end
 
     function ed.menuOver() -- one of the game's menus is over the editor (its item list)
@@ -712,6 +716,16 @@ return function(state)
         return if ok then obj else 0
     end
 
+    -- The sound one is looked up only as something is pointed at, the effect one as the editor opens: both are parts of
+    -- one thing, this far apart (checked as any: objOfCtx)
+    local SOUND_FROM_EFFECT = 0x2148
+    local function soundObj()
+        if objOfCtx(soundCtx) == 0 and objOfCtx(effectCtx) ~= 0 and objOfCtx(effectCtx + SOUND_FROM_EFFECT) ~= 0 then
+            soundCtx = effectCtx + SOUND_FROM_EFFECT
+        end
+        return objOfCtx(soundCtx)
+    end
+
     -- The editor cursor's objects, noted when the game looks up one of its keywords (hovering or grabbing something):
     -- the sound one finds it, the effect one doesn't. The first of an editor session are kept while they live.
     game.hook(game.base + XLINK_SEARCH, "p(pp)", function(original, ctx, name)
@@ -826,7 +840,7 @@ return function(state)
                     return false
                 end
                 if ed.layout() ~= 0 and EDITORS[name] then
-                    local s = objOfCtx(soundCtx) -- (known once something was pointed at)
+                    local s = soundObj()
                     if s ~= 0 and emit(s, EDITORS[name]) then
                         return true
                     end
@@ -835,6 +849,19 @@ return function(state)
             end
         end
         return false
+    end
+
+    -- Something chosen in the item list goes straight to its place while the list stays open, which the game does without
+    -- a sound: it has the one of furniture put down
+    local heardPut = nil
+    local function newItemSound()
+        local put = ed.askedPut -- (sync.luau)
+        if put ~= heardPut then
+            heardPut = put
+            if ed.layout() ~= 0 and ed.editState() < FENCE_STATE then -- (a fence has the game's)
+                ed.fx(nil, "家具をはなす", ed.cursor())
+            end
+        end
     end
 
     local function runFx()
@@ -850,7 +877,7 @@ return function(state)
                 end
             end
             if r.sound then
-                local s = objOfCtx(soundCtx)
+                local s = soundObj()
                 if s ~= 0 then
                     emit(s, r.sound)
                 end
@@ -1032,6 +1059,14 @@ return function(state)
         SHOWS[crc32(kind)] = true
     end
     local NEVER = { [2563] = true, [10918] = true, [10919] = true, [11094] = true } -- of those kinds, but don't show
+    -- Not offered: what doesn't show on the island either (each looked at): the seats of the game's shops and rooms, which
+    -- are only places to sit, and a demo's mile card. (What shows but had no picture in the list has one of this mod's romfs,
+    -- tools/item_icons.py.) One that is on the island already can still be moved
+    local INVISIBLE = {
+        [1085] = true, [4794] = true, [6814] = true, [6815] = true, [6823] = true, [6824] = true, [6897] = true,
+        [7223] = true, [7293] = true, [8822] = true, [9043] = true, [9653] = true, [12112] = true,
+        [12212] = true, [14473] = true, [14474] = true, [14622] = true, [14898] = true,
+    }
     local everyItem = nil -- the bits, a word each 32 items; how many are on; by id, whether one that shows is an extra
     local function allItems()
         if everyItem then
@@ -1062,9 +1097,11 @@ return function(state)
                     if SHOWS[kind] and not NEVER[id] then
                         shows[id] = not listed
                     end
-                    local w = id // 32
-                    words[w] = bit32.bor(words[w] or 0, bit32.lshift(1, id % 32))
-                    n += 1
+                    if not INVISIBLE[id] then
+                        local w = id // 32
+                        words[w] = bit32.bor(words[w] or 0, bit32.lshift(1, id % 32))
+                        n += 1
+                    end
                 end
             end
         end
@@ -1564,6 +1601,7 @@ return function(state)
                 end
             end
         end
+        newItemSound()
         if #fxQueue > 0 then
             runFx()
         end
@@ -1585,11 +1623,13 @@ return function(state)
     require("./items")(ed)
     require("./itemmenu")(ed)
     require("./scroll")(ed)
+    require("./names")(ed)
     require("./presents")(ed)
     require("./builds")(ed)
     require("./squares")(ed)
     require("./points")(ed)
     require("./hands")(ed)
+    require("./undo")(ed)
 
     local function open() -- what the app does (also for tests)
         pending = true

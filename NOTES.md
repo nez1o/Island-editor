@@ -395,3 +395,22 @@ is always false, so nothing is sent, and what arrives is dropped (`hearAll`). Th
 - `points.luau`, `squares.luau`, `hands.luau`, `sounds.luau`: what others point at, in their color, with their face and
   the editor's sounds. `swing.luau`: a held player dangles from the hand.
 - For everyone: `itemmenu.luau`, `scroll.luau` (the mouse in the item list) and the flight in `others.luau`.
+- `undo.luau`: undo and redo. A step is what the cells' own put / clear calls did (`ed.beforeCell`, sync.luau) until the
+  hand is empty; `ed.swapCells` (items.luau) checks every cell first, then moves the same furniture back. What stands on
+  something that comes back anew has to come anew too, or the game doesn't take it along.
+- `tools/item_icons.py`: list pictures (`Model/Layout_FtrIcon_<name>`) for items the game has none for, from 128x128
+  PNGs. The PNGs were cut out of photos taken in the game over two grounds; they and the files stay out of git.
+- Undo of the rest (after a hotel removed by accident): building records tell before they change (`ed.beforeRecord`) and
+  go back with `ed.setRecord` (structures.luau); land is heard of at 0x120ac20, the one block writer both terrain updates
+  use, and goes back tile by tile through the same update (`state.landSet`, cliffs.luau: middle only, 4 tiles a frame).
+- What the item list puts down, and fences, go through the game's own request and come back through 0x12966b4 (the one
+  that asked) with nothing told to the others by us: `asking` in sync.luau lets undo and the put-down sound know of them.
+- A page of the screen library's has the Critterpedia's sounds unless it is made with `sounds = false`, and those hush
+  the whole island while it is open: every passive page of ours has it.
+- The menus' hand (`itemmenu.luau`, 0x3101008): +0x268 says up (1) or sideways (2) as the cursor comes to something; its
+  grab animation (hand +0x210, frame at [+8]+0x20) is above 0 while it carries something, and then it stays the game's.
+- `names.luau`: names for items the game has none for, written into `game::ItemNameText` after the game made it
+  (0x1b0bafc); each was checked against the item's picture. The four `Harvest…Pu` dishes look like the plain ones.
+- The item list's bar (`scroll.luau`): `ScrollBtnListCtrl`+0x200, its place 0..1 at +0x2e0 (1 = top), shown by
+  0x3c759c4. A page move (kind 3) may go any number of rows; the list glides there and can be sent on under way.
+- A rug on a path can't be seen in the editor, and only in part outside it (seen in the hidden test; not looked into).

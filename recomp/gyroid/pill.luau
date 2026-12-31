@@ -40,6 +40,7 @@ return function(text, icon, switch)
     local made, node, time, leaving = nil, nil, 0, false
     made = screen.new({
         passive = true,
+        sounds = false, -- (the screen library's own choice hushes the island's sounds while it is open)
         fade = IN,
         build = function(root)
             local pill = root:group({ y = Y })

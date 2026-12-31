@@ -460,10 +460,15 @@ return function(ed)
         end
     end
 
+    local stroke = false
+    function ed.landBusy() -- a stroke is under way, or its tiles are still being done (undo.luau: one step)
+        return stroke or #jobs > 0 or cur.wait > 0 or shared ~= nil or state.landSetting()
+    end
+
     -- ---- the mode ------------------------------------------------------------------------------------------------
 
     local tool, toggledAt = 1, -10
-    local stroke, erase, lastX, lastZ, done = false, false, 0, 0, {}
+    local erase, lastX, lastZ, done = false, 0, 0, {}
     local strokeKey = 0 -- A (build) or Y (take away)
     local strokeEnd, endX, endZ = -10, -1, -1
 

@@ -372,8 +372,18 @@ return function(ed)
 
     function ed.villagerDrop(a)
         if held and held[1] == a then
+            if not held[7] and ed.movedPerson then -- (undo.luau; a player goes where they like)
+                ed.movedPerson(a, held[2], held[4], held[5])
+            end
             putDown(held[5])
         end
+    end
+    function ed.putPerson(a, vt, at) -- a resident put there, by undo.luau; whether it could
+        if held or mem.read("u64", a) ~= vt or not ed.villagerAlive(a) or not ed.villagerGrab(a) then
+            return false
+        end
+        putDown(vector.create(at.x, held[4].y, at.z))
+        return true
     end
 
     function ed.villagerCancel(a)

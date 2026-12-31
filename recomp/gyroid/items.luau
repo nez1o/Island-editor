@@ -136,6 +136,30 @@ return function(ed)
     local mine = nil -- { lead, list, told, restAt }
     local toldAt = -10
 
+    local function cellOf(actor)
+        return { layer = mem.read("u32", actor + LAYER), x = mem.read("s32", actor + CELL_X), z = mem.read("s32", actor + CELL_Z) }
+    end
+    local function eachOn(actor, f) -- what stands on it
+        local ring = actor + ON_IT
+        local n, count = ptr(ring + 8), mem.read("u32", actor + ON_IT_COUNT)
+        while n ~= 0 and n ~= ring and count > 0 do
+            local on, body = bodyOf(mem.read("u32", n - 8))
+            n, count = ptr(n + 8), count - 1
+            if on ~= 0 and on ~= actor then
+                f(on, body)
+            end
+        end
+    end
+    local grabbed = {} -- handle -> true: in the hand here, as far as known (undo.luau)
+    local function grabs(actor, body) -- it and what stands on it, as they stand now
+        local h, c = ed.handle(actor), cellOf(actor)
+        if c.layer <= 1 and mem.read("u32", actor + EDITED) == STANDS then
+            grabbed[h] = true
+            ed.grabbedItem(h, { cell = c, at = readVec(body + POSITION), yaw = mem.read("u32", body + YAW2) })
+        end
+        eachOn(actor, grabs)
+    end
+
     local function note(actor)
         local h = ed.handle(actor)
         if not lifted[h] and mem.read("u32", actor + LAYER) <= 1 then
@@ -143,19 +167,16 @@ return function(ed)
             lifted[h] = { h = h, key = c, cell = c }
             table.insert(order, lifted[h])
         end
-        local ring = actor + ON_IT
-        local n, count = ptr(ring + 8), mem.read("u32", actor + ON_IT_COUNT)
-        while n ~= 0 and n ~= ring and count > 0 do -- (what stands on it comes along)
-            local on = bodyOf(mem.read("u32", n - 8))
-            if on ~= 0 and on ~= actor then
-                note(on)
-            end
-            n, count = ptr(n + 8), count - 1
-        end
+        eachOn(actor, note) -- (it comes along)
     end
     game.hook(game.base + GRAB, "v(plll)", function(original, actor, ...)
-        if actor ~= 0 and ed.layout() ~= 0 and ed.stage() and ed.together() and ptr(actor + BODY) ~= 0 then
-            note(actor)
+        if actor ~= 0 and ed.layout() ~= 0 and ed.stage() and ptr(actor + BODY) ~= 0 then
+            if ed.grabbedItem then
+                grabs(actor, ptr(actor + BODY))
+            end
+            if ed.together() then
+                note(actor)
+            end
         end
         original(actor, ...)
     end)
@@ -313,14 +334,14 @@ return function(ed)
         end)
     end
 
-    local function takeUp(c) -- what stands there, to be carried here; nil if nothing does
+    local function takeUp(c, own) -- what stands there, to be carried here; nil if nothing does
         local h = furnitureAt(c)
         local actor, body = bodyOf(h)
         if actor == 0 then
             return nil
         end
         local item = itemOf(c)
-        if lifted[h] or not item then
+        if lifted[h] and not own or not item then
             return nil -- (in this player's own hand)
         end
         local at, yaw = readVec(body + POSITION), mem.read("u32", body + YAW2)
@@ -507,6 +528,167 @@ return function(ed)
         local at = acnh.types.FieldCell.temp()
         at.x, at.z = c.x, c.z
         at:redraw(0)
+    end
+
+    -- ---- for undo.luau: what this player changed, changed back ----------------------------------------------------------
+
+    ed.itemIn = itemOf
+    function ed.itemsInHand()
+        for h in grabbed do
+            local actor = bodyOf(h)
+            local how = if actor ~= 0 then mem.read("u32", actor + EDITED) else STANDS
+            if how ~= STANDS and how ~= REMOVING then
+                return true
+            end
+            grabbed[h] = nil
+        end
+        return false
+    end
+    function ed.placeOf(h) -- where this furniture stands: { cell, at, yaw }, or nil
+        local actor, body = bodyOf(h)
+        if actor == 0 or mem.read("u32", actor + EDITED) ~= STANDS then
+            return nil
+        end
+        local c = cellOf(actor)
+        if c.layer > 1 or furnitureAt(c) ~= h then
+            return nil
+        end
+        return { cell = c, at = readVec(body + POSITION), yaw = mem.read("u32", body + YAW2) }
+    end
+
+    local ITEM_CELLS = 0x267f02c -- (an item, its cells from its own: + 0x10 to + 0x20)
+    local cellsOf = mem.alloc(0x40)
+    local function eachCell(c, item, f) -- the cells an item takes in this one: f(layer, x, z); stops where f says true
+        mem.write("u32", itemBytes, item[1])
+        mem.write("u32", itemBytes + 4, item[2])
+        game.call(game.base + ITEM_CELLS, "v(pp)", itemBytes, cellsOf)
+        local x1, z1, x2, z2 = mem.read("s32", cellsOf + 0x10), mem.read("s32", cellsOf + 0x14), mem.read("s32", cellsOf + 0x20), mem.read("s32", cellsOf + 0x24)
+        for x = c.x + x1, c.x + x2 do
+            for z = c.z + z1, c.z + z2 do
+                if f(c.layer, x, z) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    -- Each of `cells` { cell, now, want } gets the item it wants instead of the one it has now, or none; `moves`
+    -- { h, from, to } (places as ed.placeOf has them) says which furniture goes from one to another. true; or false and
+    -- why, with nothing done: a cell has something else now, or there is no room, or nothing to stand on
+    function ed.swapCells(cells, moves)
+        local goes, comes = {}, {} -- "layer x z" of all the cells that get empty, and that are filled
+        for _, s in cells do
+            local is = itemOf(s.cell)
+            if layerOf(s.cell.layer) == 0 or not (is == s.now or same(is, s.now)) then
+                return false, `{s.cell.x}, {s.cell.z}, layer {s.cell.layer} has something else`
+            end
+            if s.now then
+                eachCell(s.cell, s.now, function(layer, x, z)
+                    goes[`{layer} {x} {z}`] = true
+                    return false
+                end)
+            end
+            if s.want then
+                eachCell(s.cell, s.want, function(layer, x, z)
+                    comes[`{layer} {x} {z}`] = true
+                    return false
+                end)
+            end
+        end
+        for _, s in cells do
+            if s.want then
+                local stands = s.cell.layer == 0
+                local taken = eachCell(s.cell, s.want, function(layer, x, z)
+                    local below = `0 {x} {z}`
+                    stands = stands or comes[below] or ed.taken(0, x, z) and not goes[below]
+                    return ed.taken(layer, x, z) and not goes[`{layer} {x} {z}`]
+                end)
+                if taken or not stands then
+                    return false, `no place at {s.cell.x}, {s.cell.z}, layer {s.cell.layer}`
+                end
+            end
+            if s.now and s.cell.layer == 0 and eachCell(s.cell, s.now, function(_, x, z)
+                return ed.taken(1, x, z) and not goes[`1 {x} {z}`] and not comes[`0 {x} {z}`]
+            end) then
+                return false, `something is on what is at {s.cell.x}, {s.cell.z}`
+            end
+        end
+
+        table.sort(cells, function(a, b) -- (what stands on something goes first and comes last)
+            return a.cell.layer > b.cell.layer
+        end)
+        local wants, anew = {}, {} -- anew: "x z" on the ground of all that doesn't come from elsewhere there
+        for _, s in cells do -- (the others do it in this order: what goes, then from below what comes)
+            if s.now then
+                ed.noteCell(s.cell.layer, layerOf(s.cell.layer), s.cell.x, s.cell.z)
+            end
+        end
+        for i = #cells, 1, -1 do
+            local s = cells[i]
+            ed.noteCell(s.cell.layer, layerOf(s.cell.layer), s.cell.x, s.cell.z)
+            wants[keyOf(s.cell)] = s.want
+            if s.want and s.cell.layer == 0 then
+                local moved = false
+                for _, m in moves do
+                    moved = moved or bodyOf(m.h) ~= 0 and keyOf(m.to.cell) == keyOf(s.cell)
+                end
+                if not moved then
+                    eachCell(s.cell, s.want, function(_, x, z)
+                        anew[`{x} {z}`] = true
+                        return false
+                    end)
+                end
+            end
+        end
+        moves = table.clone(moves)
+        table.sort(moves, function(a, b)
+            return a.from.cell.layer > b.from.cell.layer
+        end)
+        local up = {}
+        for _, m in moves do
+            local actor = bodyOf(m.h)
+            local want = wants[keyOf(m.to.cell)]
+            local is = itemOf(m.from.cell)
+            -- (what goes on top of something new comes anew with it: the new one is only there some frames later, and what
+            -- is put there before isn't on it for the game, and stays behind when it is moved)
+            if want and m.to.cell.layer == 1 and eachCell(m.to.cell, want, function(_, x, z)
+                return anew[`{x} {z}`]
+            end) then
+                actor = 0
+            end
+            if actor ~= 0 and want and is and want[1] % 0x10000 == is[1] % 0x10000 and furnitureAt(m.from.cell) == m.h
+                and mem.read("u32", actor + EDITED) == STANDS then
+                if ed.together() then
+                    note(actor) -- (for the others it is moved, too)
+                end
+                local it = takeUp(m.from.cell, true)
+                if it then
+                    it.home = { cell = m.to.cell, item = want, at = m.to.at, yaw = m.to.yaw }
+                    table.insert(up, it)
+                end
+            end
+        end
+        for _, s in cells do
+            if itemOf(s.cell) then
+                local thing = bodyOf(furnitureAt(s.cell)) == 0
+                vanish(s.cell)
+                if thing then
+                    redraw(s.cell)
+                end
+            end
+        end
+        settleAll(up)
+        for i = #cells, 1, -1 do
+            local s = cells[i]
+            if s.want and not same(itemOf(s.cell), s.want) then
+                putNew(ed.me() or 0, s.cell, s.want)
+                if bodyOf(furnitureAt(s.cell)) == 0 then
+                    redraw(s.cell)
+                end
+            end
+        end
+        return true
     end
 
     local function still(from, it) -- a group for what is taken up without having been seen in the hand

@@ -1,4 +1,5 @@
--- The mouse in the editor's item menu (D-pad right) and the windows over it. The game's hand is the pointer there: it
+-- The mouse in the game's menus: the editor's item menu (D-pad right), the NookPhone, the pockets and all others with the
+-- game's hand. That hand is the pointer there: it
 -- goes where the mouse goes, over the items, between them and up to the tabs, instead of from item to item; the PC's
 -- own arrow is hidden meanwhile. What is under it is still chosen as before (the program moves the menu's cursor to
 -- the item the mouse is over). The pad has the hand back as soon as it moves the cursor. A click on a tab opens it.
@@ -18,21 +19,50 @@ return function(ed)
     -- One sequence has it for every menu (SelectCursorSeq). Each frame (PUT_HAND) it puts it at the item the cursor is
     -- on, or, with OWN_PLACE set, at a place it is given on the layout, for that frame; the hand hangs at the lower
     -- right corner of a frame of FRAME's size there. The fingertip is that far from the corner (as drawn in the middle
-    -- of its small swing)
+    -- of its small swing). Some things have the hand point at them from their left (an answer in a talk): which it is to
+    -- be, TURN tells as the cursor comes to one (1 up, 2 sideways), until PUT_HAND has turned it
     local PUT_HAND = 0x3101008
     local NODE, OWN_PLACE, PLACE, FRAME = 0x218, 0x270, 0x274, 0x27c
     local TIP_X, TIP_Y = 6.5, -6
+    local TURN, SIDEWAYS, SIDE_X, SIDE_Y = 0x268, 2, -4, 0
 
     if game.hidePointer then
+        local sideways = false
         local follows, lastX, lastY, lastWheel, usedAt, node = false, nil, nil, 0, 0, 0
         -- this port's own: the cursor went elsewhere this long after the mouse was used: by the pad. (A click on a tab
         -- has the game fill the list anew, and its cursor goes to the first item then.)
         local PAD_FROM = 0.6
+        -- Whether the game's hand is there: as PUT_HAND itself tells, before it puts it anywhere (what its cursor is on
+        -- is the last of those on that page, has a place, and the hand isn't being taken away)
+        local HIDES, OWNER, COUNT, LAST, ON_PANE = 0x26c, 0x18, 0x18, 0x20, 0x14c8
+        local function handUp(at)
+            local on = ptr(at + NODE)
+            if on == 0 or mem.read("u8", at + HIDES) ~= 0 or ptr(on + ON_PANE) == 0 then
+                return false
+            end
+            local owner = ptr(on + OWNER)
+            local last = if owner ~= 0 and mem.read("u32", owner + COUNT) ~= 0 then ptr(ptr(owner + LAST)) else 0
+            return last ~= 0 and ptr(last + 0x10) == on
+        end
+        -- Something carried goes from place to place with the game's hand (an item in the pockets), so the hand is left to the
+        -- game while it is closed: how far its GRAB animation is, 0 open, 1 closed
+        local PAGE, OTHER_HAND, PAGE_HAND, GRAB, PLAYED, FRAME_NOW = 0x210, 0x220, 0x570, 0x210, 8, 0x20
+        local function closed(at)
+            local hand = ptr(at + OTHER_HAND)
+            hand = if hand ~= 0 then hand else ptr(ptr(at + PAGE) + PAGE_HAND)
+            local grab = if hand ~= 0 then ptr(hand + GRAB) else 0
+            local played = if grab ~= 0 then ptr(grab + PLAYED) else 0
+            return played ~= 0 and mem.read("f32", played + FRAME_NOW) > 0
+        end
         -- (only around that function: with OWN_PLACE already set, a list that gets its cursor back doesn't show the
         -- hand again)
         game.hook(game.base + PUT_HAND, "v(p)", function(original, at)
+            local turn = mem.read("u32", at + TURN)
+            if turn ~= 0 then
+                sideways = turn == SIDEWAYS
+            end
             local x, y, left, wheel, middle, _ = nil, nil, nil, nil, nil, nil
-            if ed.layout() ~= 0 and ed.map() and ed.menuOver() then
+            if handUp(at) then
                 x, y, _, left, _, wheel, middle = game.mouse()
             end
             if not x then
@@ -54,11 +84,11 @@ return function(ed)
             -- (a list racing by selects things and lets go of them, and the hand comes and goes: scroll.luau has one of its
             -- own as long as it scrolls, and this one waits out of the picture)
             local away = if now - (ed.scrolledAt or -1) < 0.1 then 4000 else 0
-            local ours = follows and mem.read("u8", at + OWN_PLACE) == 0 -- (else the game has a place of its own for it)
+            local ours = follows and not closed(at) and mem.read("u8", at + OWN_PLACE) == 0 -- (else the game has a place of its own for it)
             if ours then
                 mem.write("u8", at + OWN_PLACE, 1)
-                mem.write("f32", at + PLACE, (x - 640) * 1.5 - TIP_X + away)
-                mem.write("f32", at + PLACE + 4, (360 - y) * 1.5 - TIP_Y)
+                mem.write("f32", at + PLACE, (x - 640) * 1.5 - (if sideways then SIDE_X else TIP_X) + away)
+                mem.write("f32", at + PLACE + 4, (360 - y) * 1.5 - (if sideways then SIDE_Y else TIP_Y))
                 mem.write("f32", at + FRAME, 0)
                 mem.write("f32", at + FRAME + 4, 0)
                 game.hidePointer()

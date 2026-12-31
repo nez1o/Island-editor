@@ -504,6 +504,7 @@ return function(ed)
         end
         local r = ed.readRecord(best)
         print(`island editor: record {best} (type {r[1]}) ({r[2]}, {r[3]}) -> ({r[2] + dcx}, {r[3] + dcz})`)
+        ed.beforeRecord(best)
         r[2] += dcx
         r[3] += dcz
         ed.writeRecord(best, r)
@@ -561,6 +562,16 @@ return function(ed)
         return math.abs(p.x - b.x) <= 8 and math.abs(p.z - b.z) <= 8
     end
     ed.nearBody = nearBody
+
+    function ed.moveRecord(body, i, r) -- its record as it is to be, and the building rebuilt there (undo.luau)
+        buildingSlot(body, false)
+        ed.writeRecord(i, r)
+        if ed.structureOf(body) ~= 0 then
+            ed.queueShape(i)
+        end
+        buildingSlot(body, true)
+        ed.respawn(body, true)
+    end
 
     local function startRespawn(r, body)
         r.idx = mem.read("u32", body + RECORD_INDEX)
@@ -1302,6 +1313,7 @@ return function(ed)
         if not e then
             return original(handle, design, a2, a3, a4, a5, a6, a7)
         end
+        ed.beforeHouse(ed.recordOf(body), body)
         for k = 0, 2 do
             local d = mem.read("u16", design + 2 + k * 2)
             if d ~= 0xffff then
@@ -1315,6 +1327,29 @@ return function(ed)
         ed.respawn(body)
         return 1
     end)
+
+    -- a house's exterior as undo.luau keeps it: its ids and its door decoration
+    function ed.exteriorOf(body)
+        local e = houseExt(body)
+        if not e then
+            return nil
+        end
+        return { mem.read("u16", e.ids), mem.read("u16", e.ids + 2), mem.read("u16", e.ids + 4),
+            mem.read("u32", e.deco), mem.read("u32", e.deco + 4) }
+    end
+    function ed.setExterior(body, look)
+        local e = houseExt(body)
+        if not e then
+            return
+        end
+        for k = 0, 2 do
+            mem.write("u16", e.ids + k * 2, look[k + 1])
+            mem.write("u16", e.ids2 + k * 2, look[k + 1])
+        end
+        mem.write("u32", e.deco, look[4])
+        mem.write("u32", e.deco + 4, look[5])
+        ed.respawn(body)
+    end
 
     -- the menu's theme banner (island houses have none): its pane N_InOut_00 hidden
     local function paneNamed(p, name) -- (this runs for other layouts too: their +0x90 isn't always a pointer)

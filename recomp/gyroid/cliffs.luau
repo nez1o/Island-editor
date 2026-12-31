@@ -309,6 +309,88 @@ return function(state)
         end)
     end
 
+    -- Undo and redo in the island editor (undo.luau): it is told of every tile before the game writes it (0x120ac20:
+    -- terrain, block, first: the one place both its writers use), and has tiles put back here: each its own block of
+    -- which only the middle is written, with the tiles around it as they are to be in the end
+    local WRITE_BLOCK, SET_A_FRAME = 0x120ac20, 4
+    local quiet = false -- what is written now is another player's, or undo's own
+    local setting, wanted = {}, {} -- { tile index, was water }, tile index -> its 14 bytes as 7 u16
+    local function tileOf(t, i)
+        local r = {}
+        for k = 0, 6 do
+            r[k + 1] = mem.read("u16", t + i * TILE + k * 2)
+        end
+        return r
+    end
+    function state.landTile(i) -- a tile, by its index
+        local t = terrainTiles()
+        return if t then tileOf(t, i) else nil
+    end
+    function state.landSetting()
+        return #setting > 0
+    end
+    function state.landSet(list) -- { { i, now, want } }: these tiles as they are to be
+        for _, s in list do
+            wanted[s.i] = s.want
+            table.insert(setting, { s.i, not (CLIFF_MODELS[s.now[1]] and CLIFF_MODELS[s.want[1]]),
+                s.want[7] % 0x100 < s.now[7] % 0x100 })
+        end
+    end
+    local function setTick()
+        local t = if #setting > 0 then terrainTiles() else nil
+        if not t then
+            table.clear(setting)
+            table.clear(wanted)
+            return
+        end
+        for _ = 1, math.min(SET_A_FRAME, #setting) do
+            local s = table.remove(setting, 1)
+            local x, z = s[1] // H, s[1] % H
+            local b = newBlock()
+            for i, v in { x + 16, z + 16, x + 15, z + 15, x + 17, z + 17 } do
+                mem.write("s16", b + (i - 1) * 2, v)
+            end
+            for k = 0, 8 do
+                local i = (x + k % 3 - 1) * H + z + k // 3 - 1
+                local o = b + 12 + k * TILE
+                mem.copy(o, t + i * TILE, TILE)
+                if wanted[i] then
+                    for j = 1, 7 do
+                        mem.write("u16", o + j * 2 - 2, wanted[i][j])
+                    end
+                end
+            end
+            mem.write("u8", b + WRITE_MASK, 0)
+            mem.write("u8", b + WRITE_MASK + 1, 0)
+            quiet, state.tfApplying = true, true
+            local ok, problem = pcall(state.landPut, b, s[3], s[2])
+            quiet, state.tfApplying = false, false
+            table.insert(spare, b)
+            if not ok then
+                print(`cliffs: undo: {problem}`)
+            end
+        end
+        if #setting == 0 then
+            table.clear(wanted)
+        end
+    end
+    game.hook(game.base + WRITE_BLOCK, "v(ppl)", function(original, terrain, b, first)
+        local ed = state.ed
+        if not quiet and b ~= 0 and ed and ed.beforeLand and ed.layout() ~= 0 and editorMapStage() then
+            local t = terrainTiles()
+            if t then
+                local x0 = math.min(mem.read("s16", b + 4), mem.read("s16", b + 8)) - 16
+                local z0 = math.min(mem.read("s16", b + 6), mem.read("s16", b + 10)) - 16
+                for x = math.max(x0, 0), math.min(x0 + 2, W - 1) do
+                    for z = math.max(z0, 0), math.min(z0 + 2, H - 1) do
+                        ed.beforeLand(x * H + z, tileOf, t)
+                    end
+                end
+            end
+        end
+        original(terrain, b, first)
+    end)
+
     local function hearLand(from, at)
         if not editorMapStage() then
             return
@@ -324,9 +406,9 @@ return function(state)
         unpack(at + 6, b)
         mem.write("u8", b + WRITE_MASK, mem.read("u8", at + 4))
         mem.write("u8", b + WRITE_MASK + 1, 0)
-        state.tfApplying = true
+        quiet, state.tfApplying = true, true
         local ok, problem = pcall(put, b, bit32.btest(how, 1), bit32.btest(how, 2))
-        state.tfApplying = false
+        quiet, state.tfApplying = false, false
         table.insert(spare, b)
         if ok and state.ed and state.ed.dust then
             local wx, wz = x * 10 + 5, z * 10 + 5
@@ -660,6 +742,7 @@ return function(state)
                 table.remove(again, i)
             end
         end
+        setTick()
         wallsTick()
         if not pending then
             return

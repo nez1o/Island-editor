@@ -135,6 +135,7 @@ return function(ed)
     -- when each has said it is done (0x129534c); until then its cell takes no other. (0x12951c0 only runs when the area
     -- is left: 0x2808700.)
     local RUN, RUN_ASKER, LEAVE, DONE = 0x1296898, 0x12966b4, 0x12951c0, 0x129534c
+    local asking = 0 -- what was asked for here is being done here: what the item list puts there, a fence
 
     game.hook(game.base + RUN, "l(plll)", function(original, slot, ...)
         local message = if slot ~= 0 then ourMessage(slot) else nil
@@ -154,7 +155,14 @@ return function(ed)
             if message then
                 return 0
             end
-            return ed.quietly(original, slot, ...)
+            local mine = if at == RUN_ASKER then 1 else 0
+            asking += mine
+            local result = table.pack(pcall(ed.quietly, original, slot, ...))
+            asking -= mine
+            if not result[1] then
+                error(result[2], 0)
+            end
+            return table.unpack(result, 2, result.n)
         end)
     end
     -- whether the request can't be done now (true: not): messages of ours always can
@@ -256,7 +264,26 @@ return function(ed)
     local changes, order = {}, {} -- "layer x z" -> { layer, x, z, theirs, tries }: what the others have there
     local editorPlayer = 0 -- whose requests ours are
 
+    function ed.noteCell(index, layer, x, z) -- this cell is about to change: the others are to be told
+        local key = `{index} {x} {z}`
+        if not changes[key] then
+            changes[key] = { layer = index, at = layer, x = x, z = z, theirs = itemAt(layer, x, z) }
+            table.insert(order, key)
+        end
+    end
     local function note(layer, cell)
+        if quiet > 0 and asking > 0 and ed.layout() ~= 0 and ed.stage() then
+            -- (the others have it from the game's own request; undo.luau is to know, and editor.luau for its sound)
+            local index = layerIndex(layer)
+            if index then
+                ed.askedPut = os.clock()
+                if ed.beforeCell then
+                    local x, z = mem.read("s32", cell + 8), mem.read("s32", cell + 0xc)
+                    ed.beforeCell(index, x, z, itemAt(layer, x, z))
+                end
+            end
+            return nil
+        end
         if quiet > 0 or ed.layout() == 0 or not ed.stage() then
             return nil
         end
@@ -266,10 +293,9 @@ return function(ed)
         end
         editorPlayer = mem.read("u8", ed.layout() + EDITOR_PLAYER)
         local x, z = mem.read("s32", cell + 8), mem.read("s32", cell + 0xc)
-        local key = `{index} {x} {z}`
-        if not changes[key] then
-            changes[key] = { layer = index, at = layer, x = x, z = z, theirs = itemAt(layer, x, z) }
-            table.insert(order, key)
+        ed.noteCell(index, layer, x, z)
+        if ed.beforeCell then
+            ed.beforeCell(index, x, z, itemAt(layer, x, z)) -- (undo.luau)
         end
         return true
     end

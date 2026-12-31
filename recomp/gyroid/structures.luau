@@ -124,6 +124,7 @@ return function(ed)
             return false
         end
         local rec = { rtype, math.floor(c.x / 5 + 0.5), math.floor(c.z / 5 + 0.5), 0, id, 0, 0, 0, 0, 0 }
+        ed.beforeRecord(slot)
         ed.writeRecord(slot, rec)
         table.insert(new, { idx = slot, rec = rec })
         print(`island editor: placed type {rtype} look {id} in record {slot} at ({rec[2] * 5}, {rec[3] * 5})`)
@@ -195,6 +196,7 @@ return function(ed)
         if newId == oldId then
             return true
         end
+        ed.beforeRecord(idx)
         rec[5] = newId
         ed.writeRecord(idx, rec)
         rememberOverride(idx, oldId, newId)
@@ -300,6 +302,7 @@ return function(ed)
             end
             rec[5] = BRIDGE_IDS[m][k % 6 + 1]
         end
+        ed.beforeRecord(idx)
         local at = readVec(body + POS)
         if rotate then
             if pop and pop.h and ed.actorOf(pop.h) ~= 0 then
@@ -379,10 +382,13 @@ return function(ed)
         if rtype == 0 or not idx or #removed >= 16 then
             return false
         end
-        table.insert(removed, { idx = idx, rec = ed.readRecord(idx) })
+        ed.beforeRecord(idx)
+        local gone = { idx = idx, rec = ed.readRecord(idx), ours = false }
+        table.insert(removed, gone)
         for i = #new, 1, -1 do
             if new[i].idx == idx then
                 table.remove(new, i)
+                gone.ours = true
             end
         end
         for i = #overrides, 1, -1 do
@@ -403,6 +409,60 @@ return function(ed)
         ed.writeRecord(idx, ZERO_RECORD)
         shapePending[idx], removePending[idx] = true, true
         print(`island editor: removed record {idx} (type {rtype})`)
+        return true
+    end
+
+    -- Undo and redo (undo.luau): a building's record as it was, or is to be again: taken away, built again where it
+    -- stood, or moved, turned or given its look back
+    local placedHere = {} -- idx -> the record placed there in the editor (so built again, it stays after closing)
+    function ed.setRecord(idx, want)
+        local now = ed.readRecord(idx)
+        local body = bodiesOf(idx)[1]
+        if want[1] == 0 then
+            local n = newOf(idx)
+            if n then
+                placedHere[idx] = table.clone(n.rec)
+            end
+            return body ~= nil and remove(body)
+        end
+        if now[1] ~= 0 then
+            if not body then
+                return false
+            end
+            if now[5] ~= want[5] then
+                rememberOverride(idx, now[5], want[5])
+            end
+            local n = newOf(idx)
+            if n then
+                n.rec = table.clone(want)
+            end
+            ed.moveRecord(body, idx, want)
+            return true
+        end
+        local ours = placedHere[idx] ~= nil and same(placedHere[idx], want, { 1, 5 })
+        for i = #removed, 1, -1 do
+            if removed[i].idx == idx then
+                ours = ours or removed[i].ours
+                table.remove(removed, i)
+            end
+        end
+        for i = #shrink, 1, -1 do -- (still shrinking away: gone at once, so that it isn't taken for the new one)
+            local a = ed.actorOf(shrink[i].h)
+            if a ~= 0 and mem.read("u32", a + RECORD_INDEX) == idx then
+                ed.delete(a)
+                table.move(shrink[i].parts, 1, #shrink[i].parts, #later + 1, later)
+                table.remove(shrink, i)
+            end
+        end
+        ed.writeRecord(idx, want)
+        if ours then
+            table.insert(new, { idx = idx, rec = table.clone(want) })
+        end
+        ed.spawnRecord(idx)
+        shapePending[idx], removePending[idx] = true, true
+        local x, z = want[2] * 5, want[3] * 5
+        ed.fx("道造成煙：四角", "道造成煙：四角", vector.create(x, ed.groundAt(x, z), z))
+        print(`island editor: building {idx} (type {want[1]}) is back at ({x}, {z})`)
         return true
     end
 
@@ -834,10 +894,14 @@ return function(ed)
     -- A tapped on one you placed turns it (held, it grabs) --------------------------------------------------------------
 
     local hideY, hideZL, hideZR = false, false, false
+    local UNDO_WITH = 0x40 -- L
     local lastReshape, aWas, aDown, aBody = -10, false, 0, 0
     ed.onPad(function(pressed, held)
         local free = ed.idle()
         local y, zl, zr = bit32.btest(pressed, Y), bit32.btest(pressed, ZL), bit32.btest(pressed, ZR)
+        if bit32.btest(held, UNDO_WITH) then
+            zl, zr = false, false -- (undo and redo: undo.luau)
+        end
         if y or zl or zr then
             local c = ed.cursor()
             local body = 0

@@ -1,24 +1,22 @@
 -- Faster terraforming (Island Editor's fast_terraform): while a cliff or river tool state runs, the playing animation's
 -- rate (player + 0x60 -> controller, + 0x1138 -> active slot, + 0xa8 f32, normally 1.0) is set to the speed every
 -- frame; leaving the state puts it straight back to 1.0 (the game would ease it back over ~20 s from 60x).
--- The generic "start acting" state (12) is only sped up within 10 s of a terraform state.
+-- (Only those: the original's list had filling a hole with the shovel (53) as "river: ready", the ring menu's message
+-- (131) as "cliff: ready", and walking (12) for 10 s after any of them: who had dug ran off much too fast. Which state
+-- is which: the modkit's PlayerActor, from the game's own table of them.)
 return function(state)
     -- per-frame "exec" handlers of the tool states, (player)
     local EXEC = {
-        0x229dcd8, 0x229e028, 0x229e1d0, -- cliff: ready, create, delete
-        0x2294f24, 0x2295284, 0x2295428, -- river: ready, dig, bury
-        0x229de80, 0x229e388, 0x22950dc, -- cliff wait (132), cliff after (135), river wait
+        0x229de80, 0x229e028, 0x229e1d0, 0x229e388, -- cliff: ready (132), ready wait, create, delete (135)
+        0x22950dc, 0x2295284, 0x2295428, 0x22955e0, -- river: ready (54), ready wait, dig, bury (57)
     }
     -- their exit handlers, (player, next state)
     local EXIT = {
-        0x229080c, -- start acting (12)
-        0x229dd74, 0x229df1c, 0x229e0c4, 0x229e26c, 0x229e424, -- cliff: ready, wait, create, delete, after
-        0x2294fc0, 0x2295178, 0x2295320, 0x22954c4, -- river: ready, wait, dig, bury
+        0x229df1c, 0x229e0c4, 0x229e26c, 0x229e424, -- cliff: the same four
+        0x2295178, 0x2295320, 0x22954c4, 0x229567c, -- river: the same four
     }
-    local ACT_START = 0x2290770 -- "start acting" (12), (player)
 
-    local lastTerraform = nil -- os.clock() of the last terraform state
-    local sped = nil -- the player sped up now
+    local sped = {} -- the players sped up now (several terraform at once with others on the island)
 
     local function setRate(player, rate)
         local ctrl = mem.read("u64", player + 0x60)
@@ -35,27 +33,18 @@ return function(state)
         game.hook(game.base + at, "v(p)", function(original, player)
             original(player)
             if player ~= 0 and state.on("fastTerraform") then
-                lastTerraform = os.clock()
                 setRate(player, state.value("terraformSpeed"))
-                sped = player
+                sped[player] = true
             end
         end)
     end
 
-    game.hook(game.base + ACT_START, "v(p)", function(original, player)
-        original(player)
-        if player ~= 0 and state.on("fastTerraform") and lastTerraform and os.clock() - lastTerraform < 10 then
-            setRate(player, state.value("terraformSpeed"))
-            sped = player
-        end
-    end)
-
     for _, at in EXIT do
         game.hook(game.base + at, "v(pl)", function(original, player, nextState)
             original(player, nextState)
-            if player ~= 0 and player == sped then
+            if player ~= 0 and sped[player] then
                 setRate(player, 1.0)
-                sped = nil
+                sped[player] = nil
             end
         end)
     end
