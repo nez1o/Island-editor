@@ -25,8 +25,6 @@ return function(ed)
         [0x49a04e8] = 0x7e0, [0x49a33d0] = 0x7d8 }
     local MAX_PARTS, LIFT = 16, 5 -- a held building is 5 up, as Happy Home Paradise holds its house
     local BRIDGE, INCLINE = 26, 27
-    local BRIDGE_REACH, INCLINE_REACH, BUILDING_REACH = 28, 18, 30 -- hovered within this of their middle
-    local FARTHEST = 30 -- (the most of them)
 
     -- Bridge looks [material][shape]: log, suspension, stone, wooden, brick, iron, zen, red zen x 3 / 4 / 5 long and the
     -- diagonal 2.5 / 3.0 / 3.5
@@ -125,55 +123,31 @@ return function(ed)
 
     -- ---- where they are -------------------------------------------------------------------------------------------
 
-    local function nearest(x, z, reachOf)
-        local best, body = math.huge, 0
-        for _, a in ed.bodies() do -- (asked every frame of the editor: the far ones are out at the first look)
-            local dx = mem.read("f32", a + POS) - x
-            if math.abs(dx) < FARTHEST then
-                local d = dx ^ 2 + (mem.read("f32", a + POS + 8) - z) ^ 2
-                if d < best and d < FARTHEST * FARTHEST then
-                    local reach = reachOf(a)
-                    if d < reach * reach then
-                        best, body = d, a
-                    end
-                end
-            end
-        end
-        return body
-    end
-
-    function ed.nearestStructure(x, z) -- the bridge or incline nearest (x, z) in its reach, or 0
-        return nearest(x, z, function(a)
-            local k = ed.structureOf(a)
-            return if k == BRIDGE then BRIDGE_REACH elseif k == INCLINE then INCLINE_REACH else 0
-        end)
+    function ed.nearestStructure(x, z) -- the bridge or incline at (x, z), as the cursor points at it (shapes.luau), or 0
+        local body = ed.bodyUnder(x, z)
+        return if body ~= 0 and ed.structureOf(body) ~= 0 then body else 0
     end
 
     function ed.nearestRemovable(x, z) -- for Y: a bridge, an incline or a building that may go
-        return nearest(x, z, function(a)
-            local k = ed.structureOf(a)
-            if k ~= 0 then
-                return if k == BRIDGE then BRIDGE_REACH else INCLINE_REACH
-            end
-            return if ed.removableOf(a) ~= 0 then BUILDING_REACH else 0
-        end)
+        local body = ed.bodyUnder(x, z)
+        return if body ~= 0 and (ed.structureOf(body) ~= 0 or ed.removableOf(body) ~= 0) then body else 0
     end
 
-    -- the building of a cell's middle: the house or shop whose box holds it, else the bridge or incline near it
-    function ed.buildingAt(x, z)
+    -- the house or shop around (x, z), with room to spare: nobody is put down there (editor.luau)
+    function ed.houseAt(x, z)
         for _, a in ed.bodies() do
             local px = mem.read("f32", a + POS)
             if x >= px - 20 and x < px + 20 then
                 local pz = mem.read("f32", a + POS + 8)
-                if z >= pz - 25 and z < pz + 25 and ed.structureOf(a) == 0 then
+                if (z >= pz - 25 and z < pz + 25 or ed.onFloor(a, x, z)) and ed.structureOf(a) == 0 then
                     return a
                 end
             end
         end
-        return ed.nearestStructure(x, z)
+        return 0
     end
 
-    -- The square the editor draws: its half sizes and middle's offset from the body, per kind (houses and shops by
+    -- The room it takes on the island (what may not be terraformed): its half sizes and middle's offset from the body, per kind (houses and shops by
     -- record type, bridges by length), measured from screenshots; turned as the body is
     local DIM = { [0] = { 21, 22, 0, -22, 0 }, { 5, 15, 0, 0, 5 }, { 20, 17.5, 0, -5, 0 }, { 10, 10, 0, 0, 5 } }
     local TYPE_DIM = {
@@ -233,7 +207,7 @@ return function(ed)
         return if k == BRIDGE then 1 elseif k == INCLINE then 2 else 0
     end
 
-    -- (x, z) is under a building, bridge or incline: inside the square the editor draws for it
+    -- (x, z) is under a building, bridge or incline: in the room it takes
     function ed.builtOver(x, z)
         for _, a in ed.bodies() do
             local p = readVec(a + POS)
@@ -245,38 +219,11 @@ return function(ed)
         return false
     end
 
-    -- the square's middle minus the body, so the middle is on the 5-unit grid
+    -- the floor's middle minus the body, so the middle is on the 5-unit grid
     local function squareOffset(body)
-        local _, _, ox, oz = squareDims(body, kindOf(body))
+        local ox, oz = ed.floorOf(body)
         local p = readVec(body + POS)
         return math.floor((p.x + ox) / 5 + 0.5) * 5 - p.x, math.floor((p.z + oz) / 5 + 0.5) * 5 - p.z
-    end
-
-    -- The game's square is W x D tiles, its middle a tile's middle for odd sizes and a tile line for even ones: the
-    -- middle wanted is rounded to 5 units and the size whose parity puts it there is used (the nearer, the bigger on a
-    -- tie; at most 5 tiles, the most the game draws)
-    local function pickSize(half, c)
-        local raw = half / 5
-        local c5 = trunc(c / 5 + (if c >= 0 then 0.5 else -0.5))
-        local odd = c5 % 2 ~= 0
-        local lo = math.floor(raw)
-        local hi = lo + 1
-        if (lo % 2 ~= 0) ~= odd then
-            lo -= 1
-        end
-        if (hi % 2 ~= 0) ~= odd then
-            hi += 1
-        end
-        local size = if lo < 1 then hi elseif hi > 5 then lo elseif raw - lo < hi - raw then lo else hi
-        return size, c5 * 5
-    end
-
-    local function footOf(body, fk) -- last tile index in x / z, and the square's middle
-        local p = readVec(body + POS)
-        local hx, hz, ox, oz = squareDims(body, fk)
-        local w, cx = pickSize(hx, p.x + ox)
-        local d, cz = pickSize(hz, p.z + oz)
-        return w - 1, d - 1, cx, cz
     end
 
     -- ---- our edit components -----------------------------------------------------------------------------------
@@ -1028,6 +975,14 @@ return function(ed)
     local at = mem.alloc(0x20) -- { vtable, Vec3f, u32 angle, u32 0 }: a position argument
     local atCellClock = -10
 
+    local function pointedBody(cx, cz) -- the building at a cell; the cursor's own: right where it is
+        local c = ed.cursor()
+        if c and math.floor(c.x / 5) == cx and math.floor(c.z / 5) == cz then
+            return ed.bodyUnder(c.x, c.z)
+        end
+        return ed.bodyUnder(cx * 5 + 2.5, cz * 5 + 2.5)
+    end
+
     -- the building whose square holds the cursor cell (query +8 / +0xc, 5-unit cells): its full rect and its first
     -- cell as the game makes them, and its actor's handle
     game.hook(game.base + AT_CELL, "u(plppllll)", function(original, q, flags, out, minOut, a4, a5, a6, a7)
@@ -1041,7 +996,7 @@ return function(ed)
         -- just after D-pad left (a build menu): the borrowed house, wherever the cursor is
         local spawning = ed.spawning and ed.spawning()
         local body = if spawning then ed.spawnHouse() elseif vHeld() then 0 -- (a villager carried: it alone)
-            else ed.buildingAt(mem.read("s32", q + 8) * 5 + 2.5, mem.read("s32", q + 0xc) * 5 + 2.5)
+            else pointedBody(mem.read("s32", q + 8), mem.read("s32", q + 0xc))
         -- just dropped and still being rebuilt (about a second and a half): no building there yet. A grab refused
         -- once the game had it left the game holding nothing, and the cursor went out to sea as it was moved.
         if body ~= 0 and not spawning and ed.respawnPending(body) then
@@ -1087,10 +1042,10 @@ return function(ed)
             mem.write("s32", owner + 0x5bc, 0)
         else
             local tx, tz
-            tx, tz, cx, cz = footOf(body, kindOf(body))
-            mem.write("s32", owner + 0x5a8, 0) -- the square is (+0x5b8 + 1) x (+0x5bc + 1) tiles
-            mem.write("s32", owner + 0x5ac, 1)
-            mem.write("s32", owner + 0x5b8, tx)
+            tx, tz, cx, cz = ed.outlineOf(body)
+            mem.write("s32", owner + 0x5a8, 0) -- the square is (+0x5b8 + 1) x +0x5bc tiles
+            mem.write("s32", owner + 0x5ac, 1) -- (from row 1)
+            mem.write("s32", owner + 0x5b8, tx - 1)
             mem.write("s32", owner + 0x5bc, tz)
         end
         mem.write("u64", at, ptr(game.base + POS_VT_GOT) + 0x10)
@@ -1129,6 +1084,9 @@ return function(ed)
     end
     game.hook(game.base + EDITOR_DRAW, "v(p)", function(original, l)
         original(l)
+        if l ~= 0 and l == ed.layout() and ed.map() then
+            ed.findSquares()
+        end
         if l == 0 or l ~= ed.layout() or not ed.map() or ed.editState() > 1 -- (pointing, or A just pressed)
             or mem.read("u32", l + UNDER + 0x18) == 0 or mem.read("u32", l + UNDER + 0x98) == 0 then
             return
@@ -1136,7 +1094,9 @@ return function(ed)
         local c = game.call(game.base + EDIT_OBJECT, "p(p)", l + UNDER + 0x90)
         local body = if info[c] and not held(c) then bodyOf(c) else nil
         if body and ed.structureOf(body) == 0 and not ed.borrowed(body) then
-            mem.write("f32", l + HAND_Y, readVec(body + POS).y)
+            local at = ed.cursor() -- (seen before the building, on its roof or behind it: the hand is on the ground there)
+            mem.write("f32", l + HAND_Y, if not at or ed.onFloor(body, at.x, at.z) then readVec(body + POS).y
+                else ed.groundAt(at.x, at.z))
         elseif body and ed.structureOf(body) == BRIDGE then
             deck.body, deck.y, deck.at = body, mem.read("f32", l + HAND_Y), os.clock()
         end
@@ -1148,7 +1108,7 @@ return function(ed)
         if not c or os.clock() - atCellClock > 0.1 then
             return 0
         end
-        return ed.buildingAt(math.floor(c.x / 5) * 5 + 2.5, math.floor(c.z / 5) * 5 + 2.5)
+        return ed.bodyUnder(c.x, c.z)
     end
 
     -- the hover's answer for a building of ours (kind 4: its square, angle and handle)

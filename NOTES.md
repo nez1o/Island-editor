@@ -402,9 +402,28 @@ is always false, so nothing is sent, and what arrives is dropped (`hearAll`). Th
 - `placement.luau`: furniture off the game's half-tile grid. The drop (0x137ddd0) takes the nearest cells and the body is
   then put up to half a cell from their middle; what stands on something also has its place on it (+0x2d4, +0x2d8,
   +0x2e0), which the game puts it back to each frame. Kept in `game.data.finePlaces`, given back to furniture made anew.
+  Trees are no actors: units of FgActorMulti (actor + 0x278, 0x120 each: item, matrix +8, cell +0xb0, place +0xb8; fruit are
+  more units of the same cell). `0x10cc92c(unit)` makes the matrix of the place, `0x10c74a0` makes units: both hooked. What
+  the player bumps into comes from the cells, not the units: `0x83f250(radius, height, body, place)`, whose place is moved
+  for the call; inside it `0x83ee80` asks whether the player is in the trunk's tile, and then only nudges, so for these
+  it says no. Shaking (`0x23dfbf0` finds the tree ahead, `0x23e02d0` walks up to it) and the axe (`0x237b738`) see the player
+  as far back as the tree is off its tile. What grows has its kind in FgMainParam (`0x4abbc68`, ids from 60000, row +0xc),
+  not in the item table. Not looked at: insects on trunks, and what else goes by a tree's tile.
+- `throws.luau`: a player let go of in a swing (residents are only put down; the public build has no others
+  in the editor, so none). Where it starts and ends is all that is told; every console works out the same
+  flight. Fall and getting up: the game's "PlayerFallDown" (1.85 seconds), which residents have too.
+- Held or thrown, a body's own update and push (its vtable +0x78 and +0x100) are a plain return: they put it back against the
+  ground each frame, which was the jitter.
 - The fog (camera.luau): the sky effect (0x156e7e0) puts its start and end at the distances from the camera to the nearest
   and furthest corner of a box that lies north of what the camera looks at (0x156f690). A camera looking south stood in
   that box: fog everywhere. It is measured from a camera facing north instead.
+- `shapes.luau`: where buildings stand: boxes by record type, measured by drawing them over pictures of the game at 85 and 45
+  degrees. The cursor is on one if its place on the ground is in a box, or the way from there to the camera goes through one.
+  The game draws an outline (+0x5b8 + 1) x +0x5bc tiles (rows start at 1), and nothing for a size it has no effect for.
+  It places its outlines again each frame after the editor's draw (`0x222694`, effect and matrix): the hook there
+  (squares.luau) scales, tilts and moves them, for buildings and for finely placed furniture (`ed.fineSquare`).
+  The camera's place is in the bent world, not the flat one the editor's places are in: `ed.sight` (mouse.luau) goes
+  part of the way to it there and turns that point back into the flat one.
 - `guide.luau`: the help guide. A frame's menus have room for only so many parts: past that some are missing, the game's
   too. So no plain decoration in it, and `icons.luau` (the tools' icons) is shared with the notes.
 - `paper.luau`: the menus' paper. Two pictures, `Model/Layout_IslandPaper_0` (the sheet) and `_1` (white pieces to tint,

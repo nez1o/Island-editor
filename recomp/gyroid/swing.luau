@@ -11,6 +11,7 @@ return function(ed)
     -- (seconds); upright again after being put down within this long
     local LONG, FAST, CALM, MOST, SMOOTH, UPRIGHT = 15, 7, 0.16, math.rad(75), 0.04, 0.12
     local STEP, JUMP = 1 / 120, 60 -- seconds; a hand further than this at once was put there
+    local RISE = 0.05 -- seconds over which the height goes to that of the ground below: over a cliff's edge without a jump
 
     local function turnTo(body, x, y, z)
         for i, a in { x, y, z } do
@@ -36,6 +37,7 @@ return function(ed)
         turnTo(body, math.asin(math.clamp(-at(2, 3), -1, 1)), math.atan2(at(1, 3), at(3, 3)), math.atan2(at(2, 1), at(2, 2)))
         return vector.create(dx * s * LONG, LONG * (1 - c), dz * s * LONG)
     end
+    ed.lean = lean
 
     local hanging = {} -- body -> actor
     local settling = {} -- body -> { angle, dx, dz, since, actor, vtable }
@@ -46,6 +48,7 @@ return function(ed)
     function ed.newSwing(actor, body, mine)
         settling[body], hanging[body] = nil, actor
         local last, hx, hz, bx, bz, vx, vz
+        local height, heightAt
         local angle, dx, dz = 0, 0, 1
         local swing = {}
         if mine then
@@ -53,6 +56,7 @@ return function(ed)
         end
         function swing.hang(x, z)
             local now = os.clock()
+            swing.x, swing.z = x, z
             if not last or math.abs(x - hx) + math.abs(z - hz) > JUMP then
                 last, hx, hz, bx, bz, vx, vz = now, x, z, x, z, 0, 0
             end
@@ -73,6 +77,10 @@ return function(ed)
             local far = math.sqrt(ox * ox + oz * oz)
             if far > 2 * LONG then -- (no more than it can show, so it doesn't swing on for long)
                 bx, bz = hx + ox * 2 * LONG / far, hz + oz * 2 * LONG / far
+                local out = (vx * ox + vz * oz) / far -- (nor pulls on outwards: that was a jolt as it came back)
+                if out > 0 then
+                    vx, vz = vx - out * ox / far, vz - out * oz / far
+                end
             end
             if far > 1e-4 then
                 dx, dz = ox / far, oz / far
@@ -80,6 +88,29 @@ return function(ed)
             angle = MOST * math.tanh(far / LONG / MOST)
             swing.off, swing.at = lean(body, angle, dx, dz), now
             return swing.off
+        end
+        function swing.height(y) -- where they'd be over the ground here -> where they are on the way to it
+            local now = os.clock()
+            if height then
+                height += (y - height) * (1 - math.exp(-math.min(now - heightAt, 0.1) / RISE))
+            else
+                height = y
+            end
+            heightAt = now
+            return height
+        end
+        function swing.speed() -- of the hand, now -> x, z (units a second)
+            if not last or os.clock() - last > 0.1 then
+                return 0, 0
+            end
+            return (swing.x - hx) / SMOOTH, (swing.z - hz) / SMOOTH
+        end
+        function swing.letGo() -- thrown (throws.luau turns them now) -> how they lean
+            hanging[body] = nil
+            if own == swing then
+                own = nil
+            end
+            return { angle = angle, dx = dx, dz = dz }
         end
         function swing.stop() -- put down: upright again
             hanging[body] = nil

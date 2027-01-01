@@ -3,8 +3,8 @@
 -- R, the game's own way to select several items: a box from where it went down, all in it picked up as it is let go, put
 -- down with a click (not buildings, bridges or villagers: the game looks for those there, 0x13cb84c, only in Happy Home
 -- Paradise). The right button takes away while terraforming (Y), closes the item list or the camera's panel (B),
--- else, held, it turns the camera as the mouse goes left and right, and the hand stays (camera.luau). The left stick
--- takes the cursor back until the mouse moves again.
+-- else, held, it turns the camera as the mouse goes left and right, and the hand stays (camera.luau). With both held the
+-- mouse tilts the camera, up and down. The left stick takes the cursor back until the mouse moves again.
 -- The game's hand is the pointer: the PC's is hidden and held, and only how far the mouse moves is used. So nothing is
 -- lost to putting a pointer back, and coming back to the window moves nothing. The cursor is moved so that the hand
 -- goes that far on the screen, by the camera's own projection (3D layer's camera, the world's bend: Horizons'
@@ -152,6 +152,28 @@ return function(state, ed)
         return screenOf(cam, proj, x, y, z)
     end
 
+    -- From a place of the flat world towards the camera: how far along x, y and z to where the way there is `rise` higher
+    -- (or to the camera), or nil. The camera is in the bent world, where the way is straight
+    function ed.sight(x, fy, fz, rise)
+        local cam = cameraAndProjection()
+        if cam == 0 then
+            return nil
+        end
+        local m = {}
+        for i = 0, 11 do
+            m[i] = f32(cam + 8 + i * 4)
+        end
+        local ex, ey, ez = -(m[0] * m[3] + m[4] * m[7] + m[8] * m[11]), -(m[1] * m[3] + m[5] * m[7] + m[9] * m[11]),
+            -(m[2] * m[3] + m[6] * m[7] + m[10] * m[11])
+        local y, z = curve(fy, fz)
+        if ey <= y then
+            return nil
+        end
+        local part = math.min(1, rise / (ey - y))
+        local ty, tz = uncurve(y + (ey - y) * part, z + (ez - z) * part)
+        return (ex - x) * part, ty - fy, tz - fz
+    end
+
     -- how far on the ground is (dx, dy) on the screen, from a point of the ground: along x and z, or nil
     local function groundMove(x, z, dx, dy)
         local cam, proj = cameraAndProjection()
@@ -195,6 +217,9 @@ return function(state, ed)
     local landing = false -- the button was let go: the hand goes all the way at once, for the drop to be where it is
     local rightAs = 0 -- the button the right one is, from its press until it is let go
     local rightWas, turning = false, false -- ... or it turns the camera
+    -- ... or tilts it, with the left one, which then does nothing else until it is let go; unless that had taken
+    -- something first: it holds that through the tilt
+    local tilting, spent = false, false
     -- the right button clicked twice (this port's own choices: a click is let go of within so many seconds, the mouse
     -- not further than so many pixels, and the second comes so soon after): the camera's reset
     local CLICK, CLICK_MOVES, TWICE = 0.25, 12, 0.35
@@ -210,6 +235,8 @@ return function(state, ed)
             and not ed.guideOpen and not ed.menuOver()
             and (os.clock() - movedAt < GONE or ed.cursorMode() or leftDown and os.clock() - movedAt < 1)
     end
+
+    ed.mouseEnabled = enabled
 
     local function letGo()
         on, at, restX, restY = false, nil, 0, 0
@@ -254,21 +281,34 @@ return function(state, ed)
             turning = false
             ed.turnBy(nil)
         end
+        if tilting and not (turning and left) then
+            tilting = false
+            ed.tiltBy(nil)
+        end
+        spent = spent and left == true
         if not dx then -- (also before the window has the mouse, and without the focus)
             letGo()
-            ed.mouseButtons(if ed.guideOpen and left then bit32.bor(rightAs, A) else rightAs)
+            ed.mouseButtons(rightAs)
             return
         end
 
         local wasDown = leftDown
-        leftDown = left == true
+        if turning and left and not tilting then
+            tilting, rightAt = true, -10 -- (not a click of the right one)
+            if not wasDown or leftAs == 0 then
+                spent, wasDown = true, false
+            end
+        end
+        leftDown = left == true and not spent
         local moved = math.sqrt(dx * dx + dy * dy)
         if ed.moveStick() / 32767 > STICK_TAKES then
             on, at, restX, restY = false, nil, 0, 0
         elseif moved > 0 or leftDown and not wasDown then
             on = true
         end
-        if turning then
+        if tilting then
+            ed.tiltBy(dy)
+        elseif turning then
             ed.turnBy(dx)
         elseif on then
             restX += dx
@@ -280,7 +320,7 @@ return function(state, ed)
             waiting = not ed.tfMode and ed.idle()
             leftAs = if waiting and nothingUnder() then 0 else A
         elseif leftDown then
-            heldFor += moved
+            heldFor += if tilting then 0 else moved
             if leftAs == 0 then
                 if not ed.idle() or not nothingUnder() then -- (there was something, now the editor has looked)
                     leftAs, downAt, waiting = A, now, ed.idle()
@@ -291,7 +331,8 @@ return function(state, ed)
         else
             leftAs = 0
         end
-        dragging = on and leftDown and leftAs == A and not ed.tfMode and (dragging or heldFor >= DRAG_FROM)
+        dragging = on and leftDown and leftAs == A and not ed.tfMode and (dragging or tilting or heldFor >= DRAG_FROM)
+            -- (tilting: taken at once, and put back where it was; a short press would turn it)
         if waiting then
             local s = ed.editState()
             local limit = if s == PRESSED then WAIT_PRESSED else WAIT_CURSOR
@@ -363,7 +404,7 @@ return function(state, ed)
     -- for the menu
     return {
         label = "Mouse in the island editor",
-        help = "Click to pick up and put down, or hold and drag. Drag from empty ground to select several. Hold right click to turn the camera, double click it to reset, the wheel zooms.",
+        help = "Click to pick up and put down, or hold and drag. Drag from empty ground to select several. Hold right click to turn the camera, right and left to tilt it, double click right to reset, the wheel zooms.",
         get = function() return state.on("editorMouse") end,
         set = function(value) state.set("editorMouse", value) end,
     }

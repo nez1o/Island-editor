@@ -46,6 +46,7 @@ return function(ed)
             s.byKey[key] = true
             table.insert(s.cells, { cell = c, before = item, stood = ed.finePlace(c) })
         end
+        ed.treeCell(c, item) -- (placement.luau)
     end
     function ed.grabbedItem(h, place) -- the hand takes this furniture, which is there: { cell, at, yaw }
         local s = step()
@@ -181,7 +182,10 @@ return function(ed)
             end
         end
         if ok and #cells > 0 then
-            ok, problem = ed.swapCells(cells, moves)
+            ed.undoing = true
+            local went, why, said = pcall(ed.swapCells, cells, moves)
+            ed.undoing = false
+            ok, problem = went and why, if went then said else why
         end
         if ok then
             for _, f in s.fines do

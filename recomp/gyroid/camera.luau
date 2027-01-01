@@ -2,7 +2,8 @@
 -- or L and X again to close it. Up / down picks a row, left / right changes it, A turns the style or resets.
 --   Zoom     40 to 200%: the camera's distance over this. On a PC the mouse's wheel and the right stick pushed up / down
 --            zoom too (the game does nothing with them there); on the Switch only the panel does.
---   Angle    10 to 85 degrees, or top-down: how steeply it looks down (the game's is 50; past 90 it turns over).
+--   Angle    10 to 85 degrees, or top-down: how steeply it looks down (the game's is 50; past 90 it turns over). The mouse
+--            tilts it too, moved up / down with both its buttons held (mouse.luau): down looks down more steeply.
 --   Turning  Smooth: the game's own, the right stick held left / right (about 120 degrees a second, kept where it is
 --            left). Snap 90 / Snap 45: each push turns it a quarter / an eighth, eased; held, again after 0.6 s, then
 --            every 0.4 s. The mouse turns it too, moved left / right with its right button held (mouse.luau): the faster
@@ -11,7 +12,8 @@
 --   Cursor speed  50 to 300%: how fast the editor's cursor goes. The cursor's move (in 0x13ce120) keeps where it was
 --            at +0xa30 and adds the frame's move to +0xa3c, then calls 0x13ce4e0 (its bounds and the rest): just
 --            before that, the move is scaled (not the snap to the middle of a square when the stick is let go).
---   Placement  1 tile, 1/2 (the game's own), 1/4, 1/8 or Anywhere: the steps furniture is put down in (placement.luau).
+--   Furniture, Trees  1 tile, 1/2, 1/4, 1/8 or Anywhere: the steps each is put down in (placement.luau). The game's own are
+--            1/2 for furniture and 1 tile for trees.
 --   Mouse movement  On / Off: the mouse moves the cursor (mouse.luau; the same switch as in Gyroid's menu).
 --   Reset    the game's view: 100%, its angle, facing north. The mouse's right button clicked twice does it too.
 --   Undo, Redo  the last furniture change, taken back or done again (undo.luau).
@@ -56,9 +58,9 @@ local TITLE = "Camera & cursor"
 
 -- the panel: a sheet of paper as Gyroid's menu (menu.luau), small, at the left under the editor's D-pad guide
 local S = 1.5
-local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 33 * S, 48 * S, 6 * S, 30 * S, 34 * S
+local PW, ROW, HEAD, PAD, HELP, FOOT = 380 * S, 30 * S, 48 * S, 6 * S, 30 * S, 34 * S
 local BORDER = 2 * S
-local ROWS = if game.captureMouse then 10 else 9 -- (the mouse's only where the runtime gives mods the mouse)
+local ROWS = if game.captureMouse then 11 else 10 -- (the mouse's only where the runtime gives mods the mouse)
 local PH = HEAD + PAD + ROWS * ROW + PAD + HELP + FOOT
 local CX, CY = -960 + 40 * S + PW / 2, 540 - 360 - PH / 2
 local C = {
@@ -87,8 +89,9 @@ return function(state, ed)
     local shownZoom, shownAngle = nil, nil -- what the camera has now, easing to the settings
     local gameAngle = GAME_ANGLE -- the delegate's own pitch, as it last gave it
 
+    local tilt = nil -- the mouse is tilting it: the angle asked for, set as it is let go
     local function angleTarget()
-        local a = angleSetting()
+        local a = tilt or angleSetting()
         return if a > 0 then a else gameAngle
     end
 
@@ -125,6 +128,23 @@ return function(state, ed)
         if style() ~= 1 then
             dragged = 0 -- (a step not reached)
         end
+    end
+    local tiltSpeed, tiltedAt = 0, nil
+    function ed.tiltBy(pixels) -- the mouse went so far down with both its buttons held; nil: let go of (mouse.luau)
+        local now = os.clock()
+        if pixels then
+            local dt = math.clamp(now - (tiltedAt or now - 1 / 60), 0.001, 0.1)
+            tiltedAt = now
+            tiltSpeed += (math.abs(pixels) / dt - tiltSpeed) * (1 - math.exp(-dt / DRAG_SPEED))
+            local by = pixels * DRAG_TURN * 360 * math.min(1 + tiltSpeed / DRAG_FAST, DRAG_MOST)
+            tilt = math.clamp((tilt or shownAngle or angleTarget()) + by, ANGLE_MIN, TOP_DOWN)
+            return
+        end
+        if tilt then
+            local a = if tilt > ANGLE_MAX + 2 then TOP_DOWN else math.min(math.round(tilt), ANGLE_MAX)
+            state.set("editorAngle", if a == math.round(gameAngle) then 0 else a)
+        end
+        tilt, tiltSpeed, tiltedAt = nil, 0, nil
     end
     function ed.viewTurn() -- how far the view is turned from north, in turns
         return if liveCamera(camera) then mem.read("u32", camera + TURN) / WHOLE else 0
@@ -303,8 +323,12 @@ return function(state, ed)
             text = function() return `{cursorSpeed()}%` end, change = stepSpeed,
         },
         {
-            label = "Placement", help = "How finely furniture can be placed.",
+            label = "Furniture", help = "How finely furniture can be placed.",
             text = function() return ed.placement() end, change = function(d) ed.stepPlacement(d) end,
+        },
+        {
+            label = "Trees", help = "How finely trees can be placed.",
+            text = function() return ed.placement(true) end, change = function(d) ed.stepPlacement(d, true) end,
         },
         {
             label = "Reset camera", help = "The game's own view, facing north.",
@@ -476,6 +500,7 @@ return function(state, ed)
             end
             last, lastStyle, pushedAt, homing = nil, nil, nil, false
             dragged, lastWheel = 0, nil
+            ed.tiltBy(nil)
             shownZoom, shownAngle = nil, nil
             ed.hideTurnStick(false)
             if written then

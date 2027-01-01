@@ -9,7 +9,7 @@
 -- player; HumanActorLook, a player's look too).
 -- With others on the island a grab goes to them (sync.luau): who, and where they are held, a few times a second; there
 -- they are carried along the same way, gliding between. A player is moved by their own console, which alone says where
--- they are, and only put where one can stand.
+-- they are, and only put where one can stand. A player let go of while the hand moves is thrown (throws.luau).
 local acnh = require("@acnh")
 
 return function(ed)
@@ -69,6 +69,7 @@ return function(ed)
     local lookedAt, lookAt = -10, "npcs" -- when, and at whom
     local held = nil -- { actor, vtable, body, from (where picked up), at (where it is carried), name, player }
     local others = {} -- who other players hold: the holder's index -> { actor, vtable, body, at, shown, name, player, since }
+    local thrown = {} -- who flies, or isn't up again yet: actor -> { vtable, body, player, throw, since, to, hit }
 
     local function bodyOf(actor)
         return if actor ~= 0 then ptr(actor + BODY) else 0
@@ -122,8 +123,55 @@ return function(ed)
         end, lookAt)
     end
 
-    -- held by another player: not to be picked up too
+    -- The game moves a body on after it was put somewhere: a push (+0x294, there: +0x2c8) by its weight and by whom it
+    -- touches (slot 0x78 of its vtable adds it: 0x1f07c98 a resident's, 0x602010 a player's), and out of what it is in
+    -- (slot 0x100: 0x602480, 0x22315cc). One who is held was pulled down and aside by those, each frame anew. So their
+    -- body has a copy of its vtable then, in which these two do nothing (0x5f7ac4 is a slot of it that only returns).
+    local PUSHED, MOVED, NOTHING = 0x2c8, 0x290, 0x5f7ac4
+    local VTABLE_SIZE, BEFORE, MOVES = 0x300, 0x10, { 0x78, 0x100 }
+    local copies = {} -- a vtable -> its copy
+    local stilled = {} -- a body -> { its vtable, actor, the actor's vtable }
+    local function still(body, actor)
+        if stilled[body] then
+            return
+        end
+        local vtable = mem.read("u64", body)
+        local copy = copies[vtable]
+        if not copy then
+            local block = mem.alloc(VTABLE_SIZE)
+            for i = 0, VTABLE_SIZE - 8, 8 do
+                mem.write("u64", block + i, mem.read("u64", vtable - BEFORE + i))
+            end
+            copy = block + BEFORE
+            for _, slot in MOVES do
+                mem.write("u64", copy + slot, game.base + NOTHING)
+            end
+            copies[vtable] = copy
+        end
+        stilled[body] = { vtable, actor, mem.read("u64", actor) }
+        mem.write("u64", body, copy)
+    end
+    local function unstill(body)
+        local s = stilled[body]
+        stilled[body] = nil
+        if s and mem.read("u64", s[2]) == s[3] and bodyOf(s[2]) == body and mem.read("u64", body) == copies[s[1]] then
+            mem.write("u8", body + PUSHED, 0) -- (what gathered meanwhile)
+            mem.write("u64", body, s[1])
+        end
+    end
+    game.onUnload(function()
+        if ed.stage() then
+            for body in table.clone(stilled) do
+                unstill(body)
+            end
+        end
+    end)
+
+    -- held by another player, or thrown: not to be picked up too
     local function taken(a)
+        if thrown[a] then
+            return true
+        end
         for _, o in others do
             if o.actor == a then
                 return true
@@ -138,7 +186,7 @@ return function(ed)
     local THINK, AI_ACTOR = 0x1da4730, 8
     ed.floating = {} -- players going up or coming down (others.luau): kept still as if held -> true
     local function anyHeld()
-        return held ~= nil or next(others) ~= nil or next(ed.floating) ~= nil
+        return held ~= nil or next(others) ~= nil or next(ed.floating) ~= nil or next(thrown) ~= nil
     end
     local function isHeld(actor)
         return actor ~= 0 and ((held ~= nil and held[1] == actor) or ed.floating[actor] == true or taken(actor))
@@ -171,6 +219,12 @@ return function(ed)
             for _, o in others do
                 if ptr(o.actor + ANIM_PLAYER) == look then
                     leftOut[o.actor] = if o.player then { textOf(name), ... } else nil
+                    return false
+                end
+            end
+            for a, w in thrown do
+                if ptr(a + ANIM_PLAYER) == look then
+                    leftOut[a] = if w.player then { textOf(name), ... } else nil
                     return false
                 end
             end
@@ -233,6 +287,15 @@ return function(ed)
         playSequence(player, "CommonCharaEditLand")
         standing[player] = { ptr(player + ANIM_PLAYER), os.clock() + LANDS_FOR }
     end
+    function ed.standPlayer(player) -- up again after a throw: standing, or what their console has them do
+        local last = leftOut[player]
+        leftOut[player] = nil
+        if stateOf(player) ~= STANDING and last then
+            playSequence(player, last[1], last[2], last[3], last[4])
+        else
+            playSequence(player, "PlayerWait", 6, 1, 0)
+        end
+    end
     local function standUp()
         for player, s in table.clone(standing) do
             if not ed.stage() or ptr(player + ANIM_PLAYER) ~= s[1] or isHeld(player) then
@@ -288,9 +351,12 @@ return function(ed)
         if lift > 0 and not player then -- a resident held faces the front: whoever looks here
             mem.write("u32", body + FACES, math.floor(front() * 2 ^ 32) % 2 ^ 32)
         end
-        local p = vector.create(at.x, ed.groundAt(at.x, at.z) + lift, at.z)
+        local y = ed.groundAt(at.x, at.z) + lift
+        local p = vector.create(at.x, if swing then swing.height(y) else y, at.z)
         if swing then
             p += swing.hang(at.x, at.z)
+            mem.write("u8", body + PUSHED, 0)
+            mem.write("f32", body + MOVED, 0)
         end
         writeVec(body + POSITION, p)
         if player then
@@ -301,24 +367,31 @@ return function(ed)
         put(held[1], held[3], held[7], at, lift, if lift > 0 then held[9] else nil)
     end
 
-    -- to the others: { u8 held (1) or put down (0), u8 a player, u8 the name's length, f32 x at +4, f32 z at +8, the
-    -- name at +12, u16 when that was at +68 }. While held, one still waiting is replaced by the next, and says where it
+    -- to the others: { u8 held (1), thrown (2) or put down (0), u8 a player, u8 the name's length, f32 x at +4, f32 z at +8, the
+    -- name at +12, u16 when that was at +68 }. Thrown: x and z are where they end up (a console with a version before 1.9
+    -- puts them there), and at +70 and +72 is how far from there they were let go of (s16, in 32nds). While held, one still waiting is replaced by the next, and says where it
     -- is as it is sent. There they are carried along the same way (motion.luau)
-    local HELD_MESSAGE, NAME_AT, NAME_MOST, STAMP_AT = 2, 12, 56, 68
+    local HELD_MESSAGE, NAME_AT, NAME_MOST, STAMP_AT, THROWN_AT, FINE = 2, 12, 56, 68, 70, 32
     local TELL_EVERY, GONE = 0.05, 6 -- seconds; seconds without word
     local toldAt = -10
-    local function tell(h, holding)
+    local function tell(h, holding, to) -- (to: thrown there)
         if not (ed.tell and ed.together and ed.together()) then
             return
         end
         toldAt = os.clock()
         local name, player = string.sub(h[6], 1, NAME_MOST), h[7]
         ed.tell(HELD_MESSAGE, function(at)
-            mem.write("u8", at, if holding then 1 else 0)
+            mem.write("u8", at, if holding then 1 elseif to then 2 else 0)
             mem.write("u8", at + 1, if player then 1 else 0)
             mem.write("u8", at + 2, #name)
-            mem.write("f32", at + 4, h[5].x)
-            mem.write("f32", at + 8, h[5].z)
+            local x, z = h[5].x, h[5].z
+            if to then
+                mem.write("s16", at + THROWN_AT, math.round((x - to.x) * FINE))
+                mem.write("s16", at + THROWN_AT + 2, math.round((z - to.z) * FINE))
+                x, z = to.x, to.z
+            end
+            mem.write("f32", at + 4, x)
+            mem.write("f32", at + 8, z)
             mem.write("u16", at + STAMP_AT, ed.stamp())
             for i = 1, #name do
                 mem.write("u8", at + NAME_AT + i - 1, string.byte(name, i))
@@ -338,6 +411,10 @@ return function(ed)
         end
         local at = ed.villagerPos(a)
         held = { a, who[2], who[3], at, at, who[4], who[5], nil, ed.newSwing(a, who[3]) }
+        still(who[3], a)
+        if who[5] then
+            ed.speaker = { who[4], true, os.clock() } -- (sounds.luau: their voice, for a throw)
+        end
         place(at, LIFT)
         playSequence(a, "CommonCharaEditPinched")
         print(`villagers: {if who[5] then "player " else ""}{who[4]} picked up`)
@@ -370,6 +447,7 @@ return function(ed)
             end
             place(at, 0)
             h[9].stop()
+            unstill(h[3])
             if h[7] then
                 setFree(h[1])
             end
@@ -380,7 +458,65 @@ return function(ed)
         held = nil
     end
 
+    -- thrown: from where they hang to `to`
+    local function throw(actor, body, player, swing, to)
+        thrown[actor] = { vtable = mem.read("u64", actor), body = body, player = player, to = to, since = os.clock(),
+            throw = ed.newThrow(body, readVec(body + POSITION), to, swing.letGo()) }
+        ed.soundAt("Drop", to)
+    end
+    local function fly()
+        local now = os.clock()
+        for a, w in table.clone(thrown) do
+            if not ed.stage() or mem.read("u64", a) ~= w.vtable or bodyOf(a) ~= w.body then
+                thrown[a] = nil
+                stilled[w.body] = nil
+                continue
+            end
+            local t = now - w.since
+            local p = w.throw.at(math.min(t, w.throw.done))
+            writeVec(w.body + POSITION, p)
+            mem.write("u8", w.body + PUSHED, 0)
+            if w.player then
+                writeVec(a + PLAYER_POS, p)
+                keepStill(a)
+            end
+            if t >= w.throw.flown and not w.hit then
+                w.hit = true
+                playSequence(a, "PlayerFallDown")
+                if ed.oof then
+                    ed.oof()
+                end
+                if not ed.soundOf(a, "Tumble") then
+                    ed.soundAt("Drop", p)
+                end
+            end
+            if t >= w.throw.done then
+                thrown[a] = nil
+                ed.lean(w.body, 0, 0, 1)
+                unstill(w.body)
+                if w.player then
+                    setFree(a)
+                    ed.standPlayer(a)
+                end
+            end
+        end
+    end
+    function ed.villagerThrown(a) -- they fly, or aren't up again yet
+        return thrown[a] ~= nil
+    end
+
     function ed.villagerDrop(a)
+        if held and held[1] == a and ed.villagerAlive(a) then
+            local h = held
+            local to = if h[7] then ed.throwTo(h[5], h[9].speed()) else nil -- (residents are only put down)
+            if to then
+                held = nil
+                print(`villagers: player {h[6]} thrown`)
+                throw(a, h[3], h[7], h[9], to)
+                tell(h, false, to)
+                return
+            end
+        end
         if held and held[1] == a then
             if not held[7] and ed.movedPerson then -- (undo.luau; a player goes where they like)
                 ed.movedPerson(a, held[2], held[4], held[5])
@@ -411,10 +547,14 @@ return function(ed)
         local o = others[from]
         others[from] = nil
         if o and alive(o) then
+            if o.to and o.swing and o.player then
+                return throw(o.actor, o.body, o.player, o.swing, o.to)
+            end
             if o.swing then
                 o.swing.stop()
             end
-            put(o.actor, o.body, o.player, o.at, 0)
+            put(o.actor, o.body, o.player, o.to or o.at, 0)
+            unstill(o.body)
             if o.player then
                 setFree(o.actor)
             end
@@ -426,7 +566,8 @@ return function(ed)
             return
         end
         local late = not ed.newer(`held {from}`, number) -- (an older one, after a newer: of use only on the way)
-        local holding, player = mem.read("u8", at) == 1, mem.read("u8", at + 1) == 1
+        local how, player = mem.read("u8", at), mem.read("u8", at + 1) == 1
+        local holding = how == 1
         local letters = {}
         for i = 1, math.min(mem.read("u8", at + 2), NAME_MOST) do
             letters[i] = string.char(mem.read("u8", at + NAME_AT + i - 1))
@@ -435,6 +576,12 @@ return function(ed)
         local x, z = mem.read("f32", at + 4), mem.read("f32", at + 8)
         if not (x > 0 and x < 1440 and z > 0 and z < 1280) then
             return
+        end
+        local to = nil
+        if how == 2 then -- (thrown there, from here)
+            to = vector.create(x, 0, z)
+            x += mem.read("s16", at + THROWN_AT) / FINE
+            z += mem.read("s16", at + THROWN_AT + 2) / FINE
         end
         local o = others[from]
         if late then
@@ -463,6 +610,10 @@ return function(ed)
                 return
             end
             o.swing = ed.newSwing(o.actor, o.body, o.mine)
+            still(o.body, o.actor)
+            if player then
+                ed.speaker = { name, true, os.clock() }
+            end
             others[from] = o
             playSequence(o.actor, "CommonCharaEditPinched")
             ed.soundAt("PickUp", o.at)
@@ -470,9 +621,9 @@ return function(ed)
         end
         o.at, o.since = vector.create(x, 0, z), os.clock()
         o.track.add(mem.read("u16", at + STAMP_AT), o.at, 0, not holding)
-        o.down = not holding -- (let go of once it is there)
+        o.down, o.to = not holding, to -- (let go of once it is there)
         if not holding then
-            print(`villagers: {if player then "player " else ""}{name} put down by player {from}`)
+            print(`villagers: {if player then "player " else ""}{name} {if to then "thrown" else "put down"} by player {from}`)
         end
     end
 
@@ -489,6 +640,10 @@ return function(ed)
                 f(from, o.actor, o.body, o.player, false, handOf(o.swing))
             end
         end
+    end
+
+    function ed.someoneHeld() -- or in the air (sounds.luau: their voice is there meanwhile)
+        return held ~= nil or next(others) ~= nil or next(thrown) ~= nil
     end
 
     function ed.villagerUnder() -- the resident the hand is on, or 0 (for tests)
@@ -511,6 +666,10 @@ return function(ed)
                 if o.player and alive(o) then
                     setFree(o.actor)
                 end
+                if ed.stage() then
+                    unstill(o.body)
+                end
+                stilled[o.body] = nil
                 others[from] = nil
             elseif now - o.since > GONE then -- (the holder left, or their word doesn't come)
                 letGo(from)
@@ -532,6 +691,9 @@ return function(ed)
             ed.hear[HELD_MESSAGE] = hearHeld
         end
         carryOthers()
+        if next(thrown) then
+            fly()
+        end
         if next(standing) then
             standUp()
         end
@@ -547,6 +709,7 @@ return function(ed)
         end
         if held then
             if not ed.villagerAlive(held[1]) then
+                stilled[held[3]] = nil
                 held = nil
             else
                 place(held[5], LIFT) -- (its own walking would move it)

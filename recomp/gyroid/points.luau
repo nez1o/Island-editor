@@ -3,7 +3,9 @@
 -- face at the first.
 return function(ed)
     local FINE, MOST = 8, 9 -- (told in eighths of a unit; what fits in a message)
-    local POINT = 10 -- the message (sync.luau): { u8 how many, 0, then for each: u8 square, u8 turn, 3 * s16 x, y, z }
+    local POINT = 10 -- the message (sync.luau): { u8 how many, u8 sized, then for each: u8 square, u8 turn, 3 * s16 x, y, z;
+    -- sized (1): last, how the first is longer than the game's: u8 along its own x, u8 along z, s8 going up }
+    local SIZED = 64 -- (told in 64ths)
     -- this port's own choices, in seconds: told at most this often, again after this long, gone without a word; and none
     -- shown for less than BLINK isn't told (the editor's own go for a moment as something is turned or grabbed)
     local EVERY, AGAIN, GONE, BLINK = 0.05, 2, 6, 0.15
@@ -28,6 +30,12 @@ return function(ed)
             for j = 3, 5 do
                 q[j] = math.clamp(math.floor(q[j] * FINE + 0.5), -32768, 32767)
             end
+            if q[6] and i > 1 then
+                q[6], q[7], q[8] = nil, nil, nil
+            elseif q[6] then
+                q[6], q[7] = math.clamp(math.floor(q[6] * SIZED + 0.5), 1, 255), math.clamp(math.floor(q[7] * SIZED + 0.5), 1, 255)
+                q[8] = math.clamp(math.floor(q[8] * SIZED + 0.5), -127, 127)
+            end
             parts[i] = table.concat(q, " ")
         end
         if #list > 0 then
@@ -41,7 +49,15 @@ return function(ed)
         end
         toldKey, toldAt = key, now
         ed.tell(POINT, function(at)
-            mem.write("u16", at, #list)
+            local sized = list[1] ~= nil and list[1][6] ~= nil and #list < MOST
+            mem.write("u8", at, #list)
+            mem.write("u8", at + 1, if sized then 1 else 0)
+            if sized then
+                local to = at + 2 + #list * 8
+                mem.write("u8", to, list[1][6])
+                mem.write("u8", to + 1, list[1][7])
+                mem.write("s8", to + 2, list[1][8])
+            end
             for i, q in list do
                 local to = at + 2 + (i - 1) * 8
                 mem.write("u8", to, q[1])
@@ -69,6 +85,11 @@ return function(ed)
                 table.insert(list, q)
             end
         end
+        local count = mem.read("u8", at)
+        if mem.read("u8", at + 1) == 1 and count < MOST and list[1] then
+            local to = at + 2 + count * 8
+            list[1][6], list[1][7], list[1][8] = mem.read("u8", to) / SIZED, mem.read("u8", to + 1) / SIZED, mem.read("s8", to + 2) / SIZED
+        end
         pointed[from] = if #list > 0 then { list, os.clock() } else nil
     end
 
@@ -77,8 +98,9 @@ return function(ed)
             local q = r[1][1]
             local size, turn = ed.squareSizes[q[1]], q[2] / 256 * 2 * math.pi
             local c, s = math.abs(math.cos(turn)), math.abs(math.sin(turn))
-            local wide = (size[2] * c + size[3] * s) * CELL / 2
-            local deep = (size[2] * s + size[3] * c) * CELL / 2
+            local long, short = size[2] * (q[6] or 1), size[3] * (q[7] or 1)
+            local wide = (long * c + short * s) * CELL / 2
+            local deep = (long * s + short * c) * CELL / 2
             f(from, { q[3] - wide, q[5] - deep, q[3] + wide, q[5] + deep, q[4] })
         end
     end

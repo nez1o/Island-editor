@@ -23,7 +23,7 @@ On PC you can also copy the zip's `gyroid` folder into the game folder's `mods/`
 Two apps on the NookPhone, after the game's own:
 
 - **Gyroid's menu**: the switches (trees, rugs, partitions, fences and terraforming anywhere, level 4 cliffs, instant
-  bridges, the Slumber HUD), decorate any house, 1-bell bridges and inclines, unlock everything, and weather.
+  bridges, the Slumber HUD), decorate any house, unlock everything, and weather.
 - **Island Editor**: Happy Home Paradise's outdoor editor on your island (needs HHP). The controls are in
   [the mod's README](recomp/gyroid/README.md).
 

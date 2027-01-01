@@ -572,7 +572,16 @@ return function(state)
         table.insert(feeds, { mask = mask, from = now + from, to = now + to, wait = 2, hold = 2 })
     end
 
+    -- What was added to the samples is taken out again before the next read: the game leaves those of a controller that
+    -- isn't there as they are, and a button added there was one held, and pressed again, from then on (L, over and over)
+    local added = {} -- a sample's buttons (address) -> those added
     game.hook(game.base + NPAD_CALC, "v(plllllll)", function(original, device, ...)
+        if next(added) then
+            for at, bits in added do
+                mem.write("u32", at, bit32.band(mem.read("u32", at), bit32.bnot(bits)))
+            end
+            table.clear(added)
+        end
         original(device, ...)
         if device == 0 then
             return
@@ -646,7 +655,12 @@ return function(state)
                 local at = b + s * SAMPLE + 8
                 local v = mem.read("u32", at)
                 if v ~= 0 or add ~= 0 then
-                    mem.write("u32", at, bit32.bor(bit32.band(v, keep), add))
+                    v = bit32.band(v, keep)
+                    mem.write("u32", at, bit32.bor(v, add))
+                    local new = bit32.band(add, bit32.bnot(v))
+                    if new ~= 0 then
+                        added[at] = new
+                    end
                 end
                 if sticks then
                     mem.write("u64", at + 8, 0)
@@ -940,13 +954,12 @@ return function(state)
     end
 
     local function inBuilding(x, z) -- a house or shop there (a bridge or incline is fine to stand on)
-        local b = if ed.buildingAt then ed.buildingAt(x, z) else 0
-        return if b ~= 0 and ed.structureOf(b) == 0 then b else 0
+        return if ed.houseAt then ed.houseAt(x, z) else 0
     end
 
     function ed.standable(x, z) -- a player can be put here
         return x > ISLAND_MIN_X and x < ISLAND_MAX_X and z > ISLAND_MIN_Z and z < ISLAND_MAX_Z
-            and dry(x, z) and inBuilding(x, z) == 0
+            and dry(x, z) and not ed.wallAt(x, z)
     end
 
     local function warpTarget()
@@ -1406,7 +1419,7 @@ return function(state)
                 alone = mem.read("s32", holder + GROUP) <= 0
                 placing:with(true, original, holder, ...)
             else
-                original(holder, ...)
+                ed.overTile(holder, select(2, ...), original, ...) -- (a tree: placement.luau)
             end
             local yes = if refused then 0 else 1
             if mem.read("u8", holder + 0x88) ~= 0 then
@@ -1620,6 +1633,7 @@ return function(state)
     require("./camera")(state, ed)
     require("./guide")(ed)
     require("./swing")(ed)
+    require("./throws")(ed)
     require("./villagers")(ed)
     require("./sounds")(ed)
     ed.shares = state.shares
@@ -1635,6 +1649,7 @@ return function(state)
     require("./presents")(ed)
     require("./builds")(ed)
     require("./squares")(ed)
+    require("./shapes")(ed)
     require("./points")(ed)
     require("./hands")(ed)
     require("./undo")(ed)

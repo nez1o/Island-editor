@@ -115,7 +115,8 @@ return function(ed)
 
     local ours = {} -- effect -> its number: the ones made here
 
-    -- What this console's own editor shows now -> { { square, turn (0 .. 255), x, y, z }, ... }, at most MOST
+    -- What this console's own editor shows now -> { { square, turn (0 .. 255), x, y, z }, ... }, at most MOST. One around
+    -- a building also has how much longer it is than the game's, along its own x and z, and how it goes up along x
     function ed.ownSquares(most)
         local s, list = system(), {}
         if s == 0 or not look(s) then
@@ -130,8 +131,14 @@ return function(ed)
                     and mem.read("u8", e + ENDS) == 0 and mem.read("u8", e + ALIVE) ~= 0 then
                     local m = e + MATRIX
                     local turn = math.atan2(-mem.read("f32", m + 8), mem.read("f32", m))
-                    table.insert(list, { i, math.floor(turn / (2 * math.pi) * 256 + 0.5) % 256,
-                        mem.read("f32", m + 0x30), mem.read("f32", m + 0x34), mem.read("f32", m + 0x38) })
+                    local q = { i, math.floor(turn / (2 * math.pi) * 256 + 0.5) % 256,
+                        mem.read("f32", m + 0x30), mem.read("f32", m + 0x34), mem.read("f32", m + 0x38) }
+                    local sx = math.sqrt(mem.read("f32", m) ^ 2 + mem.read("f32", m + 8) ^ 2)
+                    local sz = math.sqrt(mem.read("f32", m + 0x20) ^ 2 + mem.read("f32", m + 0x28) ^ 2)
+                    if sx > 0.1 and (math.abs(sx - 1) > 0.001 or math.abs(sz - 1) > 0.001) then
+                        q[6], q[7], q[8] = sx, sz, mem.read("f32", m + 4) / sx
+                    end
+                    table.insert(list, q)
                 end
                 e = ptr(e + NEXT)
             end
@@ -282,14 +289,52 @@ return function(ed)
     end
 
     local handle, matrix = mem.alloc(0x10), mem.alloc(0x40)
-    local function place(e, turn, x, y, z)
-        local a = turn / 256 * 2 * math.pi
+    local laying = false
+    -- turned by a, sx and sz times as long along its own sides, going up along the first
+    local function lay(e, a, x, y, z, sx, sz, rise)
         local c, s = math.cos(a), math.sin(a)
-        for i, v in { c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x, y, z, 1 } do
+        for i, v in { c * sx, rise * sx, -s * sx, 0, 0, 1, 0, 0, s * sz, 0, c * sz, 0, x, y, z, 1 } do
             mem.write("f32", matrix + (i - 1) * 4, v)
         end
+        laying = true
         game.call(base + PLACE, "v(pp)", e, matrix)
+        laying = false
     end
+    local function place(e, q) -- { square, turn, x, y, z, longer along its own x, z, going up }
+        lay(e, q[2] / 256 * 2 * math.pi, q[3], q[4], q[5], q[6] or 1, q[7] or 1, q[8] or 0)
+    end
+
+    -- This console's own: the game puts them where it wants them each frame, late in the frame. In place of that, one of a
+    -- building is laid around its floor (shapes.luau), and one of furniture put where that really is, not on the cells it
+    -- takes (placement.luau).
+    function ed.findSquares() -- once a frame while the editor is open: which effects those are
+        local s = system()
+        if s ~= 0 then
+            locked(s, function()
+                return look(s)
+            end)
+        end
+    end
+    local MIDDLE = 11 -- the game's sizes go on the tiles: their middle is this close to the building's
+    game.hook(base + PLACE, "v(pp)", function(original, e, m)
+        if not laying and file and e ~= 0 and m ~= 0 and ed.layout() ~= 0 and ed.map() then
+            local i = squareOf[mem.read("s32", e + WHICH)]
+            if i and mem.read("s32", e + FILE) == file and ours[e] ~= mem.read("u32", e + NUMBER) then
+                local mx, mz = mem.read("f32", m + 0x30), mem.read("f32", m + 0x38)
+                local x, z = ed.fineSquare(mx, mz)
+                if x then
+                    lay(e, math.atan2(-mem.read("f32", m + 8), mem.read("f32", m)), x, mem.read("f32", m + 0x34), z, 1, 1, 0)
+                    return
+                end
+                local fit = if SQUARES[i][2] >= 4 then ed.fitOutline(SQUARES[i], mx, mz, MIDDLE) else nil
+                if fit then
+                    lay(e, fit[1], fit[2], fit[6] or mem.read("f32", m + 0x34), fit[3], fit[4], fit[5], fit[7])
+                    return
+                end
+            end
+        end
+        original(e, m)
+    end)
     local function create(s, player, q)
         local k = kindOf(player, q[1]) -- (none: no blocks to be had, so in the game's own color)
         local which = whichOf[q[1]]
@@ -316,7 +361,7 @@ return function(ed)
         if k then
             k.living[e], k.used = number, os.clock()
         end
-        place(e, q[2], q[3], q[4], q[5])
+        place(e, q)
         return { e, number, k }
     end
 
@@ -337,7 +382,8 @@ return function(ed)
                 local alive = h and mem.read("u32", h[1] + NUMBER) == h[2]
                 local q = h and h.q
                 if alive and q[1] == to[1] and q[2] == to[2] and math.abs(q[3] - to[3]) + math.abs(q[5] - to[5]) < FAR then
-                    local moved = false
+                    local moved = q[6] ~= to[6] or q[7] ~= to[7] or q[8] ~= to[8]
+                    q[6], q[7], q[8] = to[6], to[7], to[8]
                     for j = 3, 5 do
                         if q[j] ~= to[j] then
                             local d = to[j] - q[j]
@@ -346,7 +392,7 @@ return function(ed)
                         end
                     end
                     if moved then
-                        place(h[1], q[2], q[3], q[4], q[5])
+                        place(h[1], q)
                     end
                     h.frame = frame
                     if h[3] then

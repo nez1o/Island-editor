@@ -4,6 +4,9 @@
 -- 0x3da4bd0 (the page's events, a list's name, own events or not), after 0x3da4cf4 (the page's events, a name) for each
 -- thing to be played. So a page of the screen library's with nothing on it is open while others are on the island, and
 -- has that list.
+-- A second page like it is open while someone is held or thrown, with the list of their voice: the game has one for each
+-- kind of villager ("Doubutsugo_Genki", ...), with every sound of their speech in it, and picks it by the villager's row
+-- in its table of them (0x1b003f0). Hitting the ground they say "ohu", which is oof as the game's language has it.
 local screen = require("@acnh/screen")
 
 return function(ed)
@@ -37,14 +40,62 @@ return function(ed)
         return at
     end
 
-    local wanted, ours = false, 0 -- our page is about to be made; its events
+    -- the list with the voice of someone, by their name in the game ("cat00/AIC:Outdoor"), as the game finds it
+    local VOICES, VOICE_COUNT, PLAYERS_VOICE = 0x4997a28, 8, 1 -- (a player's: this port's own choice; the game has none)
+    local VILLAGERS_GOT, KINDS_GOT, HASH, FIND_ROW = 0x4ab4138, 0x4ab6a50, 0x5bd550, 0x69e770
+    local OOF, SOON = "ohu", 0.3 -- (a page is made this long after they were picked up: it is felt on a Switch)
+    local query = mem.alloc(0x10)
+    local function textAt(at)
+        local letters = {}
+        for i = 0, 63 do
+            local c = mem.read("u8", at + i)
+            if c == 0 then
+                break
+            end
+            letters[i + 1] = string.char(c)
+        end
+        return table.concat(letters)
+    end
+    local function kindOf(name)
+        local villagers = ptr(ptr(game.base + VILLAGERS_GOT))
+        if villagers == 0 then
+            return 0
+        end
+        local id = ptr(safeString(string.match(name, "^[^/]*") or name) + 8)
+        mem.write("u32", query, game.call(game.base + HASH, "u(pu)", id, 0))
+        local row = game.call(game.base + FIND_ROW, "p(pp)", villagers, query)
+        if row == 0 then
+            return 0
+        end
+        -- (how far into its table it is stands before each row: the table's head has the rows, their size, the columns)
+        local back = mem.read("u32", row)
+        local head = row - back
+        local size, columns = mem.read("u32", head + 4), mem.read("u16", head + 8)
+        if back == 0 or size == 0 or columns == 0 or mem.read("u32", head) == 0 then
+            return 0
+        end
+        local first = head + columns * 8 + (if mem.read("u8", head + 10) == 0 then 0xc else 0x1c)
+        local index, kinds = (row - first) // size, ptr(game.base + KINDS_GOT)
+        if index < 0 or index >= mem.read("u32", head) or index >= mem.read("u32", kinds) then
+            return 0
+        end
+        local kind = mem.read("u16", ptr(kinds + 8) + index * 2)
+        return if kind < VOICE_COUNT then kind else 0
+    end
+    function ed.voiceOf(name, player)
+        return textAt(ptr(game.base + VOICES + (if player then PLAYERS_VOICE else kindOf(name)) * 8))
+    end
+
+    local wanted, ours = nil, 0 -- the names for our page that is about to be made; its events
+    local list = LIST -- and its list
     game.hook(game.base + PREPARE, "v(pp)", function(original, context, layout)
         original(context, layout)
         if wanted then
-            wanted = false
+            local names = wanted
+            wanted = nil
             ours = ptr(context + HOLD)
             if ours ~= 0 then
-                for _, name in NAMES do
+                for _, name in names do
                     game.call(game.base + ADD_EVENT, "p(pp)", ours, safeString(name))
                 end
             else
@@ -55,7 +106,7 @@ return function(ed)
     game.hook(game.base + ADD_LIST, "v(ppu)", function(original, hold, name, own)
         if hold ~= 0 and hold == ours then
             ours = 0
-            name = safeString(LIST) -- (instead: the lists of whole pages also hush the island while the page is there)
+            name = safeString(list) -- (instead: the lists of whole pages also hush the island while the page is there)
         end
         original(hold, name, own)
     end)
@@ -79,7 +130,48 @@ return function(ed)
     local function close()
         if page then
             page:close()
-            page, wanted, ours = nil, false, 0
+            page, wanted, ours = nil, nil, 0
+        end
+    end
+    local voice, speaks = nil, nil -- the page with a voice, and whose list it has
+    local oofAt = nil -- asked for, and not said yet
+    local function hush()
+        if voice then
+            voice:close()
+            voice, speaks, wanted, ours = nil, nil, nil, 0
+        end
+    end
+    function ed.oof()
+        oofAt = os.clock()
+    end
+    local function speak()
+        local who = ed.speaker
+        if not (who and ed.stage() and ed.someoneHeld and ed.someoneHeld()) then
+            ed.speaker, oofAt = nil, nil
+            return hush()
+        end
+        if not who.voice then
+            who.voice = ed.voiceOf(who[1], who[2])
+        end
+        if voice and speaks ~= who.voice then
+            hush()
+        end
+        if not voice then
+            if os.clock() - who[3] < SOON or (page and not page.page) then -- (one page at a time)
+                return
+            end
+            speaks = who.voice
+            voice = screen.new({ passive = true, fade = 0, build = function() end })
+            voice:open()
+        end
+        if not voice.page then
+            wanted, list = { OOF }, speaks
+        elseif oofAt then
+            if os.clock() - oofAt < 0.3 and not voice:sound(OOF) and not told then
+                told = true
+                print(`sounds: no {OOF} in {speaks}`)
+            end
+            oofAt = nil
         end
     end
     game.onFrame(function()
@@ -88,10 +180,19 @@ return function(ed)
                 page = screen.new({ passive = true, fade = 0, build = function() end })
                 page:open()
             end
-            wanted = page.page == nil -- (the game takes it away with the place it is in, and it is made again)
+            if page.page == nil then -- (the game takes it away with the place it is in, and it is made again)
+                wanted, list = NAMES, LIST
+                hush()
+            else
+                wanted = nil
+            end
         else
             close()
         end
+        speak()
     end)
-    game.onUnload(close)
+    game.onUnload(function()
+        hush()
+        close()
+    end)
 end

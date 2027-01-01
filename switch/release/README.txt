@@ -1,4 +1,4 @@
-Gyroid (Lua) for the Switch - v1.8
+Gyroid (Lua) for the Switch - v1.9
 Animal Crossing: New Horizons 3.0.3 only.
 
 Gyroid is the Luau port of Island Editor. This zip runs it on the Switch through a
@@ -17,6 +17,21 @@ EMULATORS (EDEN, RYUJINX)
 1. Copy the "Gyroid Lua" folder into the game's mod folder
    (Eden: right-click the game > Open Mod Data Location).
 2. Turn Island Editor's mod off.
+
+NEW IN v1.9
+(Tried in the PC versions of the mod; on the Switch only its start was tested,
+in an emulator.)
+- Removed: 1-bell bridges and inclines. Players who tested it reported that it
+  interfered with the Wi-Fi connection (online play).
+- Island editor: trees and stumps can be placed off the grid too. The Camera &
+  cursor panel (hold L, press X) has a row for Furniture and one for Trees:
+  1 tile, 1/2, 1/4, 1/8 or Anywhere.
+- Island editor: buildings, bridges and inclines are highlighted only when the
+  cursor is on them, and furniture where it really stands.
+- Island editor: Undo, Redo and Help Guide are shown at the bottom with their
+  buttons.
+- Villagers you hold swing smoothly.
+- Fixed: L on a thing with another on top went back and forth without end.
 
 NEW IN v1.8
 (Tried in the PC versions of the mod; on the Switch only its start was tested,

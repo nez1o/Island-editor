@@ -1,10 +1,9 @@
 -- Gyroid's menu: Island Editor's (SlumberToggle) island switches as a Luau mod, in its own NookPhone app with the
--- original's screen and rows, then this port's own (decorate any house, from ACNH_MultiplayerDecorationUnlock, and
--- 1-bell bridges and inclines). The original's instruction patches are hooks here (rules.luau, hud.luau), its stage
+-- original's screen and rows, then this port's own (decorate any house, from
+-- ACNH_MultiplayerDecorationUnlock). The original's instruction patches are hooks here (rules.luau, hud.luau), its stage
 -- edit is this mod's romfs. What is switched on is kept with the island and saved when the game saves. ACNH 3.0.3.
 local acnh = require("@acnh")
 require("@acnh/phone") -- (its icon picture in the phone's buttons, which the menu's app uses)
-local tables = require("@acnh/tables")
 local makeMenu = require("./menu")
 
 -- The game's own setter of Happy Home Paradise's flags (Island Editor's HhpFlagSet, 0x2658bb8: name, value)
@@ -19,7 +18,7 @@ local DEFAULTS = { -- the original's (g_Features), but unlocking (it is for good
     level4 = true, slumberTerraform = false, nearTrees = false, slumberWeather = true, phoneApp = true,
     fastTerraform = true, terraformSpeed = 60, slumberHud = true, islandEditor = true, unlockAll = false,
     cliffStack = true, terraformAnywhere = true, editorTerraform = true, fencesAnywhere = true,
-    decorate = true, cheapBridges = true, keepItems = true, editorCamera = 1, editorZoom = 100, editorAngle = 0, editorCursorSpeed = 100, editorPlacement = 2, editorMouse = false, -- this port's own
+    decorate = true, keepItems = true, editorCamera = 1, editorZoom = 100, editorAngle = 0, editorCursorSpeed = 100, editorPlacement = 2, editorTrees = 1, editorMouse = false, -- this port's own
 }
 
 local function value(name)
@@ -122,48 +121,6 @@ game.hook(game.base + 0x21cdafc, "i(p)", function(original, object)
         return 0
     end
     return original(object)
-end)
-
--- ---- 1-bell bridges and inclines: the kits' Price in ItemParam (what Resident Services asks for them) ---------------
-
-local KITS = {
-    5863, 5864, 5865, 5866, 5867, 5868, 5869, 5870, -- inclines (StructureSlopeParam's items)
-    5912, 5913, 5914, 5915, 5916, 5917, 5918, 5919, -- bridges (StructureBridgeTypeParam's items)
-}
-local prices = game.keep("prices", {}) -- the game's own, to put back
-local cheapNow = nil -- what the table has now: nil before it is loaded
-
-local function setPrices(cheap)
-    local items = tables.ItemParam
-    if not items then
-        return false
-    end
-    local n = 0
-    for _, id in KITS do
-        local row = items:find("UniqueID", id)
-        if row then
-            if prices[id] == nil then
-                prices[id] = row.Price
-            end
-            row.Price = if cheap then 1 else prices[id]
-            n += 1
-        end
-    end
-    print(`1-bell bridges and inclines: {if cheap then "on" else "off"} ({n} kits)`)
-    return true
-end
-
-game.onFrame(function()
-    local want = on("cheapBridges")
-    if want ~= cheapNow and setPrices(want) then
-        cheapNow = want
-    end
-end)
-
-game.onUnload(function()
-    if cheapNow then
-        setPrices(false)
-    end
 end)
 
 -- ---- unlock everything (Island Editor's unlock_all): the flags normal progress sets --------------------------------
@@ -299,7 +256,6 @@ local rows = {
     switch("fencesAnywhere", "Fences anywhere", "Place fences anywhere, also with the island editor (not on top of other items)."),
     switch("decorate", "Decorate any house", if PRIVATE then "Everyone can decorate any house, also with others on the island."
         else "Decorate any resident's house on your island, not only your own."),
-    switch("cheapBridges", "1-bell bridges & inclines", "Bridge and incline kits cost 1 bell at Resident Services."),
 }
 
 for i = #rows, 1, -1 do

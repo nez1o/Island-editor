@@ -2,6 +2,34 @@
 
 The Luau mod (`recomp/gyroid`). Horizons, Dodo and Switch get the same version, all in one release.
 
+## 1.9 (2027-01-01)
+
+Download: [Island Editor v1.9](https://github.com/nez1o/Island-editor/releases/tag/v1.9), one file for each platform.
+
+Island editor:
+- A house, shop, bridge or incline is highlighted only when the cursor is on it: on its floor, its walls or its roof as you
+  see them. Before, it was already highlighted from well in front of it.
+- Its outline goes around the building itself, in its real size, also when it is carried: sideways inclines and the museum
+  had none, diagonal bridges get a diagonal one, inclines a sloping one.
+- The highlight of furniture is where the furniture really is, or will be, when it is placed by 1/4, 1/8, 1 tile or Anywhere.
+- New: a Help Guide button beside Turn Guide Off, with the keys that open the guide. It replaces the note at the start.
+- PC, mouse option on: the middle button opens and closes the help guide. In the guide the hand follows the mouse: click a
+  leaf, the arrows, Close or the cross; the wheel turns pages.
+- PC, mouse option on: hold the right and the left button and move the mouse up / down to tilt the camera, from nearly
+  level to straight down. Double click right resets it.
+- New: trees and stumps can stand anywhere too, like furniture (their own row in the Camera & cursor panel). You walk around the
+  trunk where you see it, and shake and chop it there; fruit, growing and undo go along.
+- The Camera & cursor panel has Furniture and Trees in place of Placement, each with 1 tile, 1/2, 1/4, 1/8 or Anywhere.
+  Trees start at 1 tile, as in the game; your choice for furniture is kept.
+- Held villagers swing smoothly: no more jitter, and no jumps at a cliff's edge.
+- New: Undo and Redo with their buttons are shown at the bottom, pale while there is nothing to undo or redo.
+- Fixed: L (keyboard: Q) on a thing with another on top went back and forth between the two without end. Now one press
+  changes it once.
+
+Gyroid's menu:
+- Removed: 1-bell bridges and inclines. Players who tested it reported that it interfered with
+  the Wi-Fi connection (online play). The kits cost what the game asks again.
+
 ## 1.8 (2026-12-31)
 
 Download: [Island Editor v1.8](https://github.com/nez1o/Island-editor/releases/tag/v1.8), one file for each platform.
